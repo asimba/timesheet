@@ -906,7 +906,7 @@ func buildGroupStatsSheetXML(group *Group, worksMonth string, entries []WorkEntr
 	b.WriteString(`<col min="2" max="2" width="60" customWidth="1"/>`)
 	b.WriteString(`<col min="3" max="3" width="22" customWidth="1"/>`)
 	b.WriteString(`<col min="4" max="4" width="25" customWidth="1"/>`)
-	b.WriteString(`<col min="5" max="5" width="40" customWidth="1"/>`)
+	b.WriteString(`<col min="5" max="5" width="50" customWidth="1"/>`)
 	b.WriteString(`</cols>`)
 	b.WriteString(`<sheetData>`)
 	fmt.Fprintf(&b, `<row r="1" ht="20" customHeight="1">`)
@@ -936,6 +936,7 @@ func buildGroupStatsSheetXML(group *Group, worksMonth string, entries []WorkEntr
 		duration    int64
 		employees   []string
 		empSeen     map[string]bool
+		empDuration map[string]int64
 	}
 	agg := make(map[string]*rowData)
 	var keys []string
@@ -946,6 +947,7 @@ func buildGroupStatsSheetXML(group *Group, worksMonth string, entries []WorkEntr
 				projectName: e.ProjectName,
 				projectCode: e.ProjectCode,
 				empSeen:     make(map[string]bool),
+				empDuration: make(map[string]int64),
 			}
 			keys = append(keys, key)
 		}
@@ -954,9 +956,12 @@ func buildGroupStatsSheetXML(group *Group, worksMonth string, entries []WorkEntr
 		if empName == "" {
 			empName = e.EmployeeLogin
 		}
-		if empName != "" && !agg[key].empSeen[empName] {
-			agg[key].empSeen[empName] = true
-			agg[key].employees = append(agg[key].employees, empName)
+		if empName != "" {
+			agg[key].empDuration[empName] += e.DurationMinutes
+			if !agg[key].empSeen[empName] {
+				agg[key].empSeen[empName] = true
+				agg[key].employees = append(agg[key].employees, empName)
+			}
 		}
 	}
 	rowNum := 6
@@ -974,8 +979,13 @@ func buildGroupStatsSheetXML(group *Group, worksMonth string, entries []WorkEntr
 		fmt.Fprintf(&b, `<c r="C%d" s="10"><v>%s</v></c>`, rowNum, strconv.FormatFloat(durVal, 'f', -1, 64))
 		shifts := float64(rd.duration) / 480.0
 		fmt.Fprintf(&b, `<c r="D%d" s="12"><f>C%d*1440/480</f><v>%s</v></c>`, rowNum, rowNum, strconv.FormatFloat(shifts, 'f', -1, 64))
-		empList := strings.Join(rd.employees, ",\n")
-		fmt.Fprintf(&b, `<c r="E%d" t="inlineStr" s="14"><is><t xml:space="preserve">%s</t></is></c>`, rowNum, xmlEscape(empList))
+		empList := make([]string, 0, len(rd.employees))
+		for _, name := range rd.employees {
+			days := float64(rd.empDuration[name]) / 480.0
+			empList = append(empList, fmt.Sprintf("%s (%.2f раб.дн.)", name, days))
+		}
+		fmt.Fprintf(&b, `<c r="E%d" t="inlineStr" s="14"><is><t xml:space="preserve">%s</t></is></c>`,
+			rowNum, xmlEscape(strings.Join(empList, ",\n")))
 		b.WriteString(`</row>`)
 		rowNum++
 		idx++
@@ -1123,7 +1133,7 @@ func buildProjectStatsSheetXML(project *Project, worksMonth string, entries []Wo
 	b.WriteString(`<col min="2" max="2" width="40" customWidth="1"/>`)
 	b.WriteString(`<col min="3" max="3" width="22" customWidth="1"/>`)
 	b.WriteString(`<col min="4" max="4" width="25" customWidth="1"/>`)
-	b.WriteString(`<col min="5" max="5" width="60" customWidth="1"/>`)
+	b.WriteString(`<col min="5" max="5" width="50" customWidth="1"/>`)
 	b.WriteString(`</cols>`)
 	b.WriteString(`<sheetData>`)
 	fmt.Fprintf(&b, `<row r="1" ht="20" customHeight="1">`)
@@ -1152,17 +1162,22 @@ func buildProjectStatsSheetXML(project *Project, worksMonth string, entries []Wo
 	}
 	writeRow(&b, 5, headerCells, 3, true)
 	type rowData struct {
-		groupName string
-		duration  int64
-		employees []string
-		empSeen   map[string]bool
+		groupName   string
+		duration    int64
+		employees   []string
+		empSeen     map[string]bool
+		empDuration map[string]int64
 	}
 	agg := make(map[string]*rowData)
 	var keys []string
 	for _, e := range entries {
 		g := e.GroupName
 		if _, ok := agg[g]; !ok {
-			agg[g] = &rowData{groupName: g, empSeen: make(map[string]bool)}
+			agg[g] = &rowData{
+				groupName:   g,
+				empSeen:     make(map[string]bool),
+				empDuration: make(map[string]int64),
+			}
 			keys = append(keys, g)
 		}
 		agg[g].duration += e.DurationMinutes
@@ -1170,9 +1185,12 @@ func buildProjectStatsSheetXML(project *Project, worksMonth string, entries []Wo
 		if empName == "" {
 			empName = e.EmployeeLogin
 		}
-		if empName != "" && !agg[g].empSeen[empName] {
-			agg[g].empSeen[empName] = true
-			agg[g].employees = append(agg[g].employees, empName)
+		if empName != "" {
+			agg[g].empDuration[empName] += e.DurationMinutes
+			if !agg[g].empSeen[empName] {
+				agg[g].empSeen[empName] = true
+				agg[g].employees = append(agg[g].employees, empName)
+			}
 		}
 	}
 	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
@@ -1189,8 +1207,13 @@ func buildProjectStatsSheetXML(project *Project, worksMonth string, entries []Wo
 		fmt.Fprintf(&b, `<c r="C%d" s="10"><v>%s</v></c>`, rowNum, strconv.FormatFloat(durVal, 'f', -1, 64))
 		shifts := float64(rd.duration) / 480.0
 		fmt.Fprintf(&b, `<c r="D%d" s="12"><f>C%d*1440/480</f><v>%s</v></c>`, rowNum, rowNum, strconv.FormatFloat(shifts, 'f', -1, 64))
-		empList := strings.Join(rd.employees, ",\n")
-		fmt.Fprintf(&b, `<c r="E%d" t="inlineStr" s="14"><is><t xml:space="preserve">%s</t></is></c>`, rowNum, xmlEscape(empList))
+		empList := make([]string, 0, len(rd.employees))
+		for _, name := range rd.employees {
+			days := float64(rd.empDuration[name]) / 480.0
+			empList = append(empList, fmt.Sprintf("%s (%.2f раб.дн.)", name, days))
+		}
+		fmt.Fprintf(&b, `<c r="E%d" t="inlineStr" s="14"><is><t xml:space="preserve">%s</t></is></c>`,
+			rowNum, xmlEscape(strings.Join(empList, ",\n")))
 		b.WriteString(`</row>`)
 		rowNum++
 		idx++
