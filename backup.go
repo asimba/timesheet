@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"log"
 	"os"
@@ -51,11 +52,9 @@ func (a *App) makeBackup() error {
 	ts := time.Now().Format("20060102-150405")
 	name := fmt.Sprintf("%s.%s.bak", stem, ts)
 	dst := filepath.Join(a.cfg.BackupDir, name)
-
 	if _, err := os.Stat(dst); err == nil {
 		return fmt.Errorf("файл резервной копии уже существует: %s", dst)
 	}
-
 	escaped := strings.ReplaceAll(dst, "'", "''")
 	if _, err := a.db.Exec(`VACUUM INTO '` + escaped + `'`); err != nil {
 		return fmt.Errorf("VACUUM INTO: %w", err)
@@ -65,10 +64,194 @@ func (a *App) makeBackup() error {
 	} else {
 		log.Printf("резервная копия БД создана: %s", dst)
 	}
+	dumpPath := filepath.Join(a.cfg.BackupDir, fmt.Sprintf("%s.%s.sql", stem, ts))
+	if err := a.makeSQLDump(dumpPath); err != nil {
+		log.Printf("резервирование БД: не удалось создать SQL-дамп %q: %v", dumpPath, err)
+	} else if st, err := os.Stat(dumpPath); err == nil {
+		log.Printf("SQL-дамп БД создан: %s (%d байт)", dumpPath, st.Size())
+	} else {
+		log.Printf("SQL-дамп БД создан: %s", dumpPath)
+	}
 	if err := a.rotateBackups(); err != nil {
 		return fmt.Errorf("ротация: %w", err)
 	}
 	return nil
+}
+
+func (a *App) makeSQLDump(dst string) error {
+	f, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if _, err := fmt.Fprintf(f, "-- SQL dump of %s\n-- generated at %s\n\n",
+		a.cfg.DBPath, time.Now().Format(time.RFC3339)); err != nil {
+		return err
+	}
+	if _, err := f.WriteString("PRAGMA foreign_keys=OFF;\nBEGIN TRANSACTION;\n\n"); err != nil {
+		return err
+	}
+	rows, err := a.db.Query(`SELECT type, name, sql FROM sqlite_master
+		WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'
+		ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 ELSE 2 END, name`)
+	if err != nil {
+		return err
+	}
+	type schemaObj struct {
+		typ  string
+		name string
+		sql  string
+	}
+	var objs []schemaObj
+	for rows.Next() {
+		var o schemaObj
+		if err := rows.Scan(&o.typ, &o.name, &o.sql); err != nil {
+			rows.Close()
+			return err
+		}
+		objs = append(objs, o)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, o := range objs {
+		if o.typ != "table" {
+			continue
+		}
+		if _, err := fmt.Fprintf(f, "%s;\n\n", o.sql); err != nil {
+			return err
+		}
+	}
+	if err := a.dumpAllTables(f); err != nil {
+		return err
+	}
+	for _, o := range objs {
+		if o.typ != "index" {
+			continue
+		}
+		if _, err := fmt.Fprintf(f, "%s;\n", o.sql); err != nil {
+			return err
+		}
+	}
+	if _, err := f.WriteString("\nCOMMIT;\nPRAGMA foreign_keys=ON;\n"); err != nil {
+		return err
+	}
+	return f.Sync()
+}
+
+func (a *App) dumpAllTables(f *os.File) error {
+	rows, err := a.db.Query(`SELECT name FROM sqlite_master
+		WHERE type='table' AND name NOT LIKE 'sqlite_%'
+		ORDER BY name`)
+	if err != nil {
+		return err
+	}
+	var tables []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			rows.Close()
+			return err
+		}
+		tables = append(tables, n)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, t := range tables {
+		if err := a.dumpTable(f, t); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a *App) dumpTable(f *os.File, table string) error {
+	colRows, err := a.db.Query(`PRAGMA table_info(` + quoteIdent(table) + `)`)
+	if err != nil {
+		return err
+	}
+	var cols []string
+	for colRows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull, pk int
+		var dflt sql.NullString
+		if err := colRows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			colRows.Close()
+			return err
+		}
+		cols = append(cols, name)
+	}
+	if err := colRows.Err(); err != nil {
+		colRows.Close()
+		return err
+	}
+	colRows.Close()
+	if len(cols) == 0 {
+		return nil
+	}
+	quotedCols := make([]string, len(cols))
+	for i, c := range cols {
+		quotedCols[i] = quoteIdent(c)
+	}
+	colList := strings.Join(quotedCols, ", ")
+	dataRows, err := a.db.Query(`SELECT ` + colList + ` FROM ` + quoteIdent(table))
+	if err != nil {
+		return err
+	}
+	defer dataRows.Close()
+	prefix := "INSERT INTO " + quoteIdent(table) + " (" + colList + ") VALUES ("
+	for dataRows.Next() {
+		vals := make([]any, len(cols))
+		ptrs := make([]any, len(cols))
+		for i := range vals {
+			ptrs[i] = &vals[i]
+		}
+		if err := dataRows.Scan(ptrs...); err != nil {
+			return err
+		}
+		parts := make([]string, len(vals))
+		for i, v := range vals {
+			parts[i] = sqlLiteral(v)
+		}
+		if _, err := fmt.Fprintf(f, "%s%s);\n", prefix, strings.Join(parts, ", ")); err != nil {
+			return err
+		}
+	}
+	return dataRows.Err()
+}
+
+func quoteIdent(s string) string {
+	return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
+}
+
+func sqlLiteral(v any) string {
+	switch x := v.(type) {
+	case nil:
+		return "NULL"
+	case int64:
+		return fmt.Sprintf("%d", x)
+	case float64:
+		return fmt.Sprintf("%v", x)
+	case bool:
+		if x {
+			return "1"
+		}
+		return "0"
+	case []byte:
+		return "X'" + fmt.Sprintf("%x", x) + "'"
+	case string:
+		return "'" + strings.ReplaceAll(x, "'", "''") + "'"
+	case time.Time:
+		return "'" + x.UTC().Format(time.RFC3339Nano) + "'"
+	default:
+		return "'" + strings.ReplaceAll(fmt.Sprintf("%v", x), "'", "''") + "'"
+	}
 }
 
 func (a *App) rotateBackups() error {
@@ -79,7 +262,6 @@ func (a *App) rotateBackups() error {
 	base := filepath.Base(a.cfg.DBPath)
 	stem := strings.TrimSuffix(base, filepath.Ext(base))
 	prefix := stem + "."
-	suffix := ".bak"
 	entries, err := os.ReadDir(a.cfg.BackupDir)
 	if err != nil {
 		return err
@@ -88,32 +270,88 @@ func (a *App) rotateBackups() error {
 		name string
 		mod  time.Time
 	}
-	var files []item
+	type pair struct {
+		ts  string
+		bak *item
+		sql *item
+	}
+	pairs := make(map[string]*pair)
 	for _, e := range entries {
 		if e.IsDir() {
 			continue
 		}
 		n := e.Name()
-		if !strings.HasPrefix(n, prefix) || !strings.HasSuffix(n, suffix) {
+		if !strings.HasPrefix(n, prefix) {
+			continue
+		}
+		rest := strings.TrimPrefix(n, prefix)
+		var ts, kind string
+		switch {
+		case strings.HasSuffix(rest, ".bak"):
+			ts = strings.TrimSuffix(rest, ".bak")
+			kind = "bak"
+		case strings.HasSuffix(rest, ".sql"):
+			ts = strings.TrimSuffix(rest, ".sql")
+			kind = "sql"
+		default:
 			continue
 		}
 		info, err := e.Info()
 		if err != nil {
 			continue
 		}
-		files = append(files, item{name: n, mod: info.ModTime()})
+		p, ok := pairs[ts]
+		if !ok {
+			p = &pair{ts: ts}
+			pairs[ts] = p
+		}
+		it := &item{name: n, mod: info.ModTime()}
+		if kind == "bak" {
+			p.bak = it
+		} else {
+			p.sql = it
+		}
 	}
-	if len(files) <= keep {
+	if len(pairs) <= keep {
 		return nil
 	}
-	sort.Slice(files, func(i, j int) bool { return files[i].mod.Before(files[j].mod) })
-	for _, f := range files[:len(files)-keep] {
-		p := filepath.Join(a.cfg.BackupDir, f.name)
-		if err := os.Remove(p); err != nil {
-			log.Printf("резервирование БД: не удалось удалить старый бэкап %q: %v", p, err)
-			continue
+	tsList := make([]string, 0, len(pairs))
+	for ts := range pairs {
+		tsList = append(tsList, ts)
+	}
+	sort.Slice(tsList, func(i, j int) bool {
+		pi, pj := pairs[tsList[i]], pairs[tsList[j]]
+		var ti, tj time.Time
+		if pi.bak != nil {
+			ti = pi.bak.mod
+		} else if pi.sql != nil {
+			ti = pi.sql.mod
 		}
-		log.Printf("резервирование БД: удалён старый бэкап %s", p)
+		if pj.bak != nil {
+			tj = pj.bak.mod
+		} else if pj.sql != nil {
+			tj = pj.sql.mod
+		}
+		return ti.Before(tj)
+	})
+	for _, ts := range tsList[:len(tsList)-keep] {
+		p := pairs[ts]
+		if p.bak != nil {
+			path := filepath.Join(a.cfg.BackupDir, p.bak.name)
+			if err := os.Remove(path); err != nil {
+				log.Printf("резервирование БД: не удалось удалить старый бэкап %q: %v", path, err)
+			} else {
+				log.Printf("резервирование БД: удалён старый бэкап %s", path)
+			}
+		}
+		if p.sql != nil {
+			path := filepath.Join(a.cfg.BackupDir, p.sql.name)
+			if err := os.Remove(path); err != nil {
+				log.Printf("резервирование БД: не удалось удалить старый SQL-дамп %q: %v", path, err)
+			} else {
+				log.Printf("резервирование БД: удалён старый SQL-дамп %s", path)
+			}
+		}
 	}
 	return nil
 }
