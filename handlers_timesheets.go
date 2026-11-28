@@ -17,7 +17,7 @@ var monthsRU = []string{
 }
 
 func (a *App) timesheetsHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := currentSession(w, r, a.cfg.SessionTTLMinutes*60)
+	s, ok := sessionFromContext(r)
 	if !ok {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
@@ -56,22 +56,22 @@ func (a *App) timesheetsHandler(w http.ResponseWriter, r *http.Request) {
 		if idStr != "" {
 			id, err := strconv.ParseInt(idStr, 10, 64)
 			if err != nil || id <= 0 {
-				auditFail(r, s.User, "view_timesheets", "employee(id="+idStr+")", "invalid_id")
+				a.auditFail(r, s.User, "view_timesheets", "employee(id="+idStr+")", "invalid_id")
 			} else {
 				emp, err := getEmployee(a.db, id)
 				if err != nil {
 					if errors.Is(err, errEmployeeNotFound) {
-						auditFail(r, s.User, "view_timesheets", targetEmployee(id, ""), "not_found")
+						a.auditFail(r, s.User, "view_timesheets", targetEmployee(id, ""), "not_found")
 					} else {
 						log.Printf("ошибка чтения сотрудника для /timesheets: %v", err)
-						auditFailF(r, s.User, "view_timesheets", targetEmployee(id, ""), "db_error: %v", err)
+						a.auditFailF(r, s.User, "view_timesheets", targetEmployee(id, ""), "db_error: %v", err)
 					}
 				} else {
 					data.FullName = formatFullName(emp.LastName, emp.FirstName, emp.MiddleName)
 					data.GroupName = emp.GroupName
 					data.ViewedEmployeeID = emp.ID
 					data.ViewedLogin = emp.Login
-					auditOK(r, s.User, "view_timesheets", targetEmployee(emp.ID, emp.Login))
+					a.auditOK(r, s.User, "view_timesheets", targetEmployee(emp.ID, emp.Login))
 				}
 			}
 		}
@@ -263,7 +263,7 @@ func (a *App) writeWorksPartial(w http.ResponseWriter, r *http.Request, s Sessio
 }
 
 func (a *App) addWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := currentSession(w, r, a.cfg.SessionTTLMinutes*60)
+	s, ok := sessionFromContext(r)
 	if !ok {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
@@ -466,7 +466,7 @@ func (a *App) addWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := currentSession(w, r, a.cfg.SessionTTLMinutes*60)
+	s, ok := sessionFromContext(r)
 	if !ok {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
@@ -566,6 +566,12 @@ func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 		reRenderWithError("Дата работ не может быть позже, чем на один день от текущей")
 		return
 	}
+	if !a.isEditableWorkDate(s.Role, workDate) {
+		a.auditFailWorkEntry(r, s.User, "update", "work_entry(id="+idStr+")", "new_date_too_old")
+		reRenderWithError("Дата работ не может быть старше установленного срока (" +
+			strconv.Itoa(a.cfg.WorkEntriesEditDays) + " дн.)")
+		return
+	}
 	if startTime == "" {
 		a.auditFailWorkEntry(r, s.User, "update", "work_entry(id="+idStr+")", "empty_start_time")
 		reRenderWithError("Укажите время начала работ")
@@ -629,6 +635,30 @@ func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 		reRenderWithError(errMsg)
 		return
 	}
+	newStartMin, _ := parseHHMM(startTime)
+	newEndMin := newStartMin + int(durationMinutes)
+	if prev != nil && workDate == prev.WorkDate {
+		prevStartMin, ok := parseHHMM(prev.StartTime)
+		if ok {
+			prevEndMin := prevStartMin + int(prev.DurationMinutes)
+			if newStartMin < prevEndMin {
+				a.auditFailWorkEntry(r, s.User, "update", "work_entry(id="+idStr+")", "overlaps_previous")
+				reRenderWithError("Запись пересекается по времени с предыдущей (" +
+					prev.WorkDate + " " + prev.StartTime + ", длительность " +
+					strconv.FormatInt(prev.DurationMinutes, 10) + " мин.)")
+				return
+			}
+		}
+	}
+	if next != nil && workDate == next.WorkDate {
+		nextStartMin, ok := parseHHMM(next.StartTime)
+		if ok && newEndMin > nextStartMin {
+			a.auditFailWorkEntry(r, s.User, "update", "work_entry(id="+idStr+")", "overlaps_next")
+			reRenderWithError("Запись пересекается по времени со следующей (" +
+				next.WorkDate + " " + next.StartTime + ")")
+			return
+		}
+	}
 	entry := WorkEntry{
 		ID:              id,
 		EmployeeID:      existing.EmployeeID,
@@ -664,7 +694,7 @@ func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) deleteWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := currentSession(w, r, a.cfg.SessionTTLMinutes*60)
+	s, ok := sessionFromContext(r)
 	if !ok {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return

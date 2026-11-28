@@ -11,7 +11,7 @@ import (
 
 func (a *App) loginHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		if s, ok := currentSession(w, r, a.cfg.SessionTTLMinutes*60); ok {
+		if s, ok := a.currentSession(w, r, a.cfg.SessionTTLMinutes*60); ok {
 			redirectByRole(w, r, s.Role)
 			return
 		}
@@ -25,24 +25,24 @@ func (a *App) loginHandler(w http.ResponseWriter, r *http.Request) {
 		if err == nil && login != "" {
 			for _, admin := range a.cfg.Admins {
 				if login == admin.User {
-					if err := setSession(w, r, Session{User: admin.User, Role: RoleAdmin}, a.cfg.SessionTTLMinutes*60); err != nil {
+					if err := a.setSession(w, r, Session{User: admin.User, Role: RoleAdmin}, a.cfg.SessionTTLMinutes*60); err != nil {
 						log.Printf("не удалось создать сессию: %v", err)
 						http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 						return
 					}
-					auditOK(r, admin.User, "login_device", "session role=admin")
+					a.auditOK(r, admin.User, "login_device", "session role=admin")
 					http.Redirect(w, r, "/config", http.StatusSeeOther)
 					return
 				}
 			}
 			emp, err := getEmployeeByLogin(a.db, login)
 			if err == nil {
-				if err := setSession(w, r, Session{User: emp.Login, Role: RoleEmployee, EmployeeID: emp.ID}, a.cfg.SessionTTLMinutes*60); err != nil {
+				if err := a.setSession(w, r, Session{User: emp.Login, Role: RoleEmployee, EmployeeID: emp.ID}, a.cfg.SessionTTLMinutes*60); err != nil {
 					log.Printf("не удалось создать сессию: %v", err)
 					http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 					return
 				}
-				auditOK(r, emp.Login, "login_device", "session role=employee")
+				a.auditOK(r, emp.Login, "login_device", "session role=employee")
 				http.Redirect(w, r, "/timesheets", http.StatusSeeOther)
 				return
 			}
@@ -63,7 +63,7 @@ func (a *App) loginHandler(w http.ResponseWriter, r *http.Request) {
 	username := r.FormValue("username")
 	password := r.FormValue("password")
 	if username == "" || password == "" {
-		auditFail(r, username, "login", "session", "empty_credentials")
+		a.auditFail(r, username, "login", "session", "empty_credentials")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		a.tmpl.Login.Execute(w, LoginData{
 			Error:               "Заполните все поля",
@@ -72,16 +72,16 @@ func (a *App) loginHandler(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	ip := clientIP(r)
+	ip := a.clientIP(r)
 	if blocked, retryAfter := a.login.Check(ip, username); blocked {
-		auditFail(r, username, "login", "session", "rate_limited")
+		a.auditFail(r, username, "login", "session", "rate_limited")
 		w.Header().Set("Retry-After", strconv.Itoa(int(retryAfter.Seconds())))
 		http.Error(w, "Too Many Requests", http.StatusTooManyRequests)
 		return
 	}
 	for _, admin := range a.cfg.Admins {
 		if username == admin.User && constantTimeEqual(password, admin.Password) {
-			if err := setSession(w, r, Session{User: admin.User, Role: RoleAdmin}, a.cfg.SessionTTLMinutes*60); err != nil {
+			if err := a.setSession(w, r, Session{User: admin.User, Role: RoleAdmin}, a.cfg.SessionTTLMinutes*60); err != nil {
 				log.Printf("не удалось создать сессию: %v", err)
 				http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 				return
@@ -93,7 +93,7 @@ func (a *App) loginHandler(w http.ResponseWriter, r *http.Request) {
 				log.Printf("не удалось запомнить устройство: %v", err)
 			}
 			a.login.Reset(ip, username)
-			auditOK(r, admin.User, "login", "session role=admin")
+			a.auditOK(r, admin.User, "login", "session role=admin")
 			http.Redirect(w, r, "/config", http.StatusSeeOther)
 			return
 		}
@@ -103,7 +103,7 @@ func (a *App) loginHandler(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, errEmployeeNotFound) {
 			bcrypt.CompareHashAndPassword(dummyBcryptHash, []byte(password))
 			a.login.RecordFailure(ip, username)
-			auditFail(r, username, "login", "session", "invalid_credentials")
+			a.auditFail(r, username, "login", "session", "invalid_credentials")
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			a.tmpl.Login.Execute(w, LoginData{
 				Error:               "Неверное имя пользователя или пароль",
@@ -113,7 +113,7 @@ func (a *App) loginHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		log.Printf("ошибка чтения сотрудника при логине: %v", err)
-		auditFailF(r, username, "login", "session", "db_error: %v", err)
+		a.auditFailF(r, username, "login", "session", "db_error: %v", err)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		a.tmpl.Login.Execute(w, LoginData{
 			Error:               "Неверное имя пользователя или пароль",
@@ -124,7 +124,7 @@ func (a *App) loginHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(emp.PasswordHash), []byte(password)); err != nil {
 		a.login.RecordFailure(ip, username)
-		auditFail(r, username, "login", "session", "invalid_credentials")
+		a.auditFail(r, username, "login", "session", "invalid_credentials")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		a.tmpl.Login.Execute(w, LoginData{
 			Error:               "Неверное имя пользователя или пароль",
@@ -133,7 +133,7 @@ func (a *App) loginHandler(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if err := setSession(w, r, Session{User: emp.Login, Role: RoleEmployee, EmployeeID: emp.ID}, a.cfg.SessionTTLMinutes*60); err != nil {
+	if err := a.setSession(w, r, Session{User: emp.Login, Role: RoleEmployee, EmployeeID: emp.ID}, a.cfg.SessionTTLMinutes*60); err != nil {
 		log.Printf("не удалось создать сессию: %v", err)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return
@@ -145,7 +145,7 @@ func (a *App) loginHandler(w http.ResponseWriter, r *http.Request) {
 		log.Printf("не удалось запомнить устройство: %v", err)
 	}
 	a.login.Reset(ip, username)
-	auditOK(r, emp.Login, "login", "session role=employee")
+	a.auditOK(r, emp.Login, "login", "session role=employee")
 	http.Redirect(w, r, "/timesheets", http.StatusSeeOther)
 }
 

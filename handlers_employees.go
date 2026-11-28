@@ -12,11 +12,12 @@ import (
 )
 
 func (a *App) addEmployeeHandler(w http.ResponseWriter, r *http.Request) {
-	user, ok := currentUser(r)
+	s, ok := sessionFromContext(r)
 	if !ok {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
+	user := s.User
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
@@ -48,59 +49,59 @@ func (a *App) addEmployeeHandler(w http.ResponseWriter, r *http.Request) {
 			})
 	}
 	if login == "" {
-		auditFail(r, user, "create", target, "empty_login")
+		a.auditFail(r, user, "create", target, "empty_login")
 		reRenderWithAdd("Логин обязателен")
 		return
 	}
 	if password == "" {
-		auditFail(r, user, "create", target, "empty_password")
+		a.auditFail(r, user, "create", target, "empty_password")
 		reRenderWithAdd("Пароль обязателен")
 		return
 	}
 	if lastName == "" {
-		auditFail(r, user, "create", target, "empty_last_name")
+		a.auditFail(r, user, "create", target, "empty_last_name")
 		reRenderWithAdd("Фамилия обязательна")
 		return
 	}
 	if firstName == "" {
-		auditFail(r, user, "create", target, "empty_first_name")
+		a.auditFail(r, user, "create", target, "empty_first_name")
 		reRenderWithAdd("Имя обязательно")
 		return
 	}
 	if groupIDStr == "" {
-		auditFail(r, user, "create", target, "empty_group")
+		a.auditFail(r, user, "create", target, "empty_group")
 		reRenderWithAdd("Выберите отдел")
 		return
 	}
 	if !isValidName(lastName) {
-		auditFail(r, user, "create", target, "invalid_last_name")
+		a.auditFail(r, user, "create", target, "invalid_last_name")
 		reRenderWithAdd("Фамилия может содержать только буквы, пробел и дефис")
 		return
 	}
 	if !isValidName(firstName) {
-		auditFail(r, user, "create", target, "invalid_first_name")
+		a.auditFail(r, user, "create", target, "invalid_first_name")
 		reRenderWithAdd("Имя может содержать только буквы, пробел и дефис")
 		return
 	}
 	if middleName != "" && !isValidName(middleName) {
-		auditFail(r, user, "create", target, "invalid_middle_name")
+		a.auditFail(r, user, "create", target, "invalid_middle_name")
 		reRenderWithAdd("Отчество может содержать только буквы, пробел и дефис")
 		return
 	}
 	if len([]rune(login)) > 100 || len([]rune(lastName)) > 100 ||
 		len([]rune(firstName)) > 100 || len([]rune(middleName)) > 100 {
-		auditFail(r, user, "create", target, "field_too_long")
+		a.auditFail(r, user, "create", target, "field_too_long")
 		reRenderWithAdd("Превышена максимальная длина поля (100 символов)")
 		return
 	}
 	if len([]rune(password)) < 4 || len([]rune(password)) > 100 {
-		auditFail(r, user, "create", target, "invalid_password_length")
+		a.auditFail(r, user, "create", target, "invalid_password_length")
 		reRenderWithAdd("Пароль должен содержать от 4 до 100 символов")
 		return
 	}
 	groupID, err := strconv.ParseInt(groupIDStr, 10, 64)
 	if err != nil {
-		auditFail(r, user, "create", target, "invalid_group_id")
+		a.auditFail(r, user, "create", target, "invalid_group_id")
 		reRenderWithAdd("Некорректный отдел")
 		return
 	}
@@ -114,7 +115,7 @@ func (a *App) addEmployeeHandler(w http.ResponseWriter, r *http.Request) {
 	err = a.addEmployee(emp, password)
 	switch {
 	case err == nil:
-		auditOK(r, user, "create", target)
+		a.auditOK(r, user, "create", target)
 		http.Redirect(w, r, configRedirectURL(
 			groupsDir, groupsPage,
 			projectsSort, projectsDir, projectsPage,
@@ -123,14 +124,14 @@ func (a *App) addEmployeeHandler(w http.ResponseWriter, r *http.Request) {
 			projectsSearch,
 		), http.StatusSeeOther)
 	case errors.Is(err, errDuplicateLogin):
-		auditFail(r, user, "create", target, "duplicate_login")
+		a.auditFail(r, user, "create", target, "duplicate_login")
 		reRenderWithAdd("Сотрудник с таким логином уже существует")
 	case errors.Is(err, errGroupNotFound):
-		auditFail(r, user, "create", target, "group_not_found")
+		a.auditFail(r, user, "create", target, "group_not_found")
 		reRenderWithAdd("Выбранный отдел не найден")
 	default:
 		log.Printf("ошибка вставки сотрудника: %v", err)
-		auditFailF(r, user, "create", target, "db_error: %v", err)
+		a.auditFailF(r, user, "create", target, "db_error: %v", err)
 		reRenderWithAdd("Не удалось сохранить сотрудника")
 	}
 }
@@ -164,11 +165,12 @@ func (a *App) addEmployee(e Employee, password string) error {
 }
 
 func (a *App) editEmployeeHandler(w http.ResponseWriter, r *http.Request) {
-	user, ok := currentUser(r)
+	s, ok := sessionFromContext(r)
 	if !ok {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
+	user := s.User
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
@@ -179,7 +181,7 @@ func (a *App) editEmployeeHandler(w http.ResponseWriter, r *http.Request) {
 	idStr := strings.TrimSpace(r.FormValue("id"))
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil || id <= 0 {
-		auditFail(r, user, "update", "employee(id="+idStr+")", "invalid_id")
+		a.auditFail(r, user, "update", "employee(id="+idStr+")", "invalid_id")
 		a.renderConfigPageWith(w, r, user,
 			groupsDir, groupsPage,
 			projectsSort, projectsDir, projectsPage, projectsSearch,
@@ -199,7 +201,7 @@ func (a *App) editEmployeeHandler(w http.ResponseWriter, r *http.Request) {
 	existing, gerr := getEmployee(a.db, id)
 	if gerr != nil {
 		if errors.Is(gerr, errEmployeeNotFound) {
-			auditFail(r, user, "update", targetEmployee(id, ""), "not_found")
+			a.auditFail(r, user, "update", targetEmployee(id, ""), "not_found")
 			a.renderConfigPageWith(w, r, user,
 				groupsDir, groupsPage,
 				projectsSort, projectsDir, projectsPage, projectsSearch,
@@ -212,7 +214,7 @@ func (a *App) editEmployeeHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		log.Printf("ошибка чтения сотрудника: %v", gerr)
-		auditFailF(r, user, "update", targetEmployee(id, ""), "db_error: %v", gerr)
+		a.auditFailF(r, user, "update", targetEmployee(id, ""), "db_error: %v", gerr)
 		a.renderConfigPageWith(w, r, user,
 			groupsDir, groupsPage,
 			projectsSort, projectsDir, projectsPage, projectsSearch,
@@ -244,48 +246,48 @@ func (a *App) editEmployeeHandler(w http.ResponseWriter, r *http.Request) {
 			})
 	}
 	if lastName == "" {
-		auditFail(r, user, "update", target, "empty_last_name")
+		a.auditFail(r, user, "update", target, "empty_last_name")
 		reRenderWithEdit("Фамилия обязательна")
 		return
 	}
 	if firstName == "" {
-		auditFail(r, user, "update", target, "empty_first_name")
+		a.auditFail(r, user, "update", target, "empty_first_name")
 		reRenderWithEdit("Имя обязательно")
 		return
 	}
 	if groupIDStr == "" {
-		auditFail(r, user, "update", target, "empty_group")
+		a.auditFail(r, user, "update", target, "empty_group")
 		reRenderWithEdit("Выберите отдел")
 		return
 	}
 	if !isValidName(lastName) {
-		auditFail(r, user, "update", target, "invalid_last_name")
+		a.auditFail(r, user, "update", target, "invalid_last_name")
 		reRenderWithEdit("Фамилия может содержать только буквы, пробел и дефис")
 		return
 	}
 	if !isValidName(firstName) {
-		auditFail(r, user, "update", target, "invalid_first_name")
+		a.auditFail(r, user, "update", target, "invalid_first_name")
 		reRenderWithEdit("Имя может содержать только буквы, пробел и дефис")
 		return
 	}
 	if middleName != "" && !isValidName(middleName) {
-		auditFail(r, user, "update", target, "invalid_middle_name")
+		a.auditFail(r, user, "update", target, "invalid_middle_name")
 		reRenderWithEdit("Отчество может содержать только буквы, пробел и дефис")
 		return
 	}
 	if len([]rune(lastName)) > 100 || len([]rune(firstName)) > 100 || len([]rune(middleName)) > 100 {
-		auditFail(r, user, "update", target, "field_too_long")
+		a.auditFail(r, user, "update", target, "field_too_long")
 		reRenderWithEdit("Превышена максимальная длина поля (100 символов)")
 		return
 	}
 	if password != "" && (len([]rune(password)) < 4 || len([]rune(password)) > 100) {
-		auditFail(r, user, "update", target, "invalid_password_length")
+		a.auditFail(r, user, "update", target, "invalid_password_length")
 		reRenderWithEdit("Пароль должен содержать от 4 до 100 символов")
 		return
 	}
 	groupID, err := strconv.ParseInt(groupIDStr, 10, 64)
 	if err != nil {
-		auditFail(r, user, "update", target, "invalid_group_id")
+		a.auditFail(r, user, "update", target, "invalid_group_id")
 		reRenderWithEdit("Некорректный отдел")
 		return
 	}
@@ -305,9 +307,9 @@ func (a *App) editEmployeeHandler(w http.ResponseWriter, r *http.Request) {
 			if forgetErr != nil {
 				log.Printf("не удалось сбросить устройства сотрудника %d: %v", id, forgetErr)
 			}
-			auditOK(r, user, "update", target+" killed_sessions="+strconv.Itoa(killed)+" devices_reset=1")
+			a.auditOK(r, user, "update", target+" killed_sessions="+strconv.Itoa(killed)+" devices_reset=1")
 		} else {
-			auditOK(r, user, "update", target)
+			a.auditOK(r, user, "update", target)
 		}
 		http.Redirect(w, r, configRedirectURL(
 			groupsDir, groupsPage,
@@ -317,10 +319,10 @@ func (a *App) editEmployeeHandler(w http.ResponseWriter, r *http.Request) {
 			projectsSearch,
 		), http.StatusSeeOther)
 	case errors.Is(err, errGroupNotFound):
-		auditFail(r, user, "update", target, "group_not_found")
+		a.auditFail(r, user, "update", target, "group_not_found")
 		reRenderWithEdit("Выбранный отдел не найден")
 	case errors.Is(err, errEmployeeNotFound):
-		auditFail(r, user, "update", target, "not_found")
+		a.auditFail(r, user, "update", target, "not_found")
 		a.renderConfigPageWith(w, r, user,
 			groupsDir, groupsPage,
 			projectsSort, projectsDir, projectsPage, projectsSearch,
@@ -332,17 +334,18 @@ func (a *App) editEmployeeHandler(w http.ResponseWriter, r *http.Request) {
 			})
 	default:
 		log.Printf("ошибка обновления сотрудника: %v", err)
-		auditFailF(r, user, "update", target, "db_error: %v", err)
+		a.auditFailF(r, user, "update", target, "db_error: %v", err)
 		reRenderWithEdit("Не удалось сохранить изменения")
 	}
 }
 
 func (a *App) deleteEmployeeHandler(w http.ResponseWriter, r *http.Request) {
-	user, ok := currentUser(r)
+	s, ok := sessionFromContext(r)
 	if !ok {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
+	user := s.User
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
@@ -353,7 +356,7 @@ func (a *App) deleteEmployeeHandler(w http.ResponseWriter, r *http.Request) {
 	idStr := strings.TrimSpace(r.FormValue("id"))
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil || id <= 0 {
-		auditFail(r, user, "delete", "employee(id="+idStr+")", "invalid_id")
+		a.auditFail(r, user, "delete", "employee(id="+idStr+")", "invalid_id")
 		a.renderConfigPageWith(w, r, user,
 			groupsDir, groupsPage,
 			projectsSort, projectsDir, projectsPage, projectsSearch,
@@ -368,7 +371,7 @@ func (a *App) deleteEmployeeHandler(w http.ResponseWriter, r *http.Request) {
 	existing, gerr := getEmployee(a.db, id)
 	if gerr != nil {
 		if errors.Is(gerr, errEmployeeNotFound) {
-			auditFail(r, user, "delete", targetEmployee(id, ""), "not_found")
+			a.auditFail(r, user, "delete", targetEmployee(id, ""), "not_found")
 			a.renderConfigPageWith(w, r, user,
 				groupsDir, groupsPage,
 				projectsSort, projectsDir, projectsPage, projectsSearch,
@@ -381,7 +384,7 @@ func (a *App) deleteEmployeeHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		log.Printf("ошибка чтения сотрудника: %v", gerr)
-		auditFailF(r, user, "delete", targetEmployee(id, ""), "db_error: %v", gerr)
+		a.auditFailF(r, user, "delete", targetEmployee(id, ""), "db_error: %v", gerr)
 		a.renderConfigPageWith(w, r, user,
 			groupsDir, groupsPage,
 			projectsSort, projectsDir, projectsPage, projectsSearch,
@@ -402,11 +405,11 @@ func (a *App) deleteEmployeeHandler(w http.ResponseWriter, r *http.Request) {
 	deletedEntries, err := deleteEmployee(a.db, id)
 	switch {
 	case err == nil:
-		auditOK(r, user, "delete", target+" work_entries="+strconv.FormatInt(deletedEntries, 10)+" killed_sessions="+strconv.Itoa(killedSessions))
+		a.auditOK(r, user, "delete", target+" work_entries="+strconv.FormatInt(deletedEntries, 10)+" killed_sessions="+strconv.Itoa(killedSessions))
 		if forgetErr != nil {
-			auditFailF(r, user, "delete_devices", target, "db_error: %v", forgetErr)
+			a.auditFailF(r, user, "delete_devices", target, "db_error: %v", forgetErr)
 		} else {
-			auditOK(r, user, "delete_devices", target)
+			a.auditOK(r, user, "delete_devices", target)
 		}
 		http.Redirect(w, r, configRedirectURL(
 			groupsDir, groupsPage,
@@ -416,7 +419,7 @@ func (a *App) deleteEmployeeHandler(w http.ResponseWriter, r *http.Request) {
 			projectsSearch,
 		), http.StatusSeeOther)
 	case errors.Is(err, errEmployeeNotFound):
-		auditFail(r, user, "delete", target, "not_found")
+		a.auditFail(r, user, "delete", target, "not_found")
 		a.renderConfigPageWith(w, r, user,
 			groupsDir, groupsPage,
 			projectsSort, projectsDir, projectsPage, projectsSearch,
@@ -428,7 +431,7 @@ func (a *App) deleteEmployeeHandler(w http.ResponseWriter, r *http.Request) {
 			})
 	default:
 		log.Printf("ошибка удаления сотрудника: %v", err)
-		auditFailF(r, user, "delete", target, "db_error: %v", err)
+		a.auditFailF(r, user, "delete", target, "db_error: %v", err)
 		a.renderConfigPageWith(w, r, user,
 			groupsDir, groupsPage,
 			projectsSort, projectsDir, projectsPage, projectsSearch,
@@ -442,11 +445,12 @@ func (a *App) deleteEmployeeHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) killEmployeeSessionsHandler(w http.ResponseWriter, r *http.Request) {
-	user, ok := currentUser(r)
+	s, ok := sessionFromContext(r)
 	if !ok {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
+	user := s.User
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
@@ -457,7 +461,7 @@ func (a *App) killEmployeeSessionsHandler(w http.ResponseWriter, r *http.Request
 	idStr := strings.TrimSpace(r.FormValue("id"))
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil || id <= 0 {
-		auditFail(r, user, "kill_sessions", "employee(id="+idStr+")", "invalid_id")
+		a.auditFail(r, user, "kill_sessions", "employee(id="+idStr+")", "invalid_id")
 		a.renderConfigPageWith(w, r, user,
 			groupsDir, groupsPage,
 			projectsSort, projectsDir, projectsPage, projectsSearch,
@@ -472,7 +476,7 @@ func (a *App) killEmployeeSessionsHandler(w http.ResponseWriter, r *http.Request
 	existing, gerr := getEmployee(a.db, id)
 	if gerr != nil {
 		if errors.Is(gerr, errEmployeeNotFound) {
-			auditFail(r, user, "kill_sessions", targetEmployee(id, ""), "not_found")
+			a.auditFail(r, user, "kill_sessions", targetEmployee(id, ""), "not_found")
 			a.renderConfigPageWith(w, r, user,
 				groupsDir, groupsPage,
 				projectsSort, projectsDir, projectsPage, projectsSearch,
@@ -485,7 +489,7 @@ func (a *App) killEmployeeSessionsHandler(w http.ResponseWriter, r *http.Request
 			return
 		}
 		log.Printf("ошибка чтения сотрудника: %v", gerr)
-		auditFailF(r, user, "kill_sessions", targetEmployee(id, ""), "db_error: %v", gerr)
+		a.auditFailF(r, user, "kill_sessions", targetEmployee(id, ""), "db_error: %v", gerr)
 		a.renderConfigPageWith(w, r, user,
 			groupsDir, groupsPage,
 			projectsSort, projectsDir, projectsPage, projectsSearch,
@@ -502,9 +506,9 @@ func (a *App) killEmployeeSessionsHandler(w http.ResponseWriter, r *http.Request
 	forgetErr := forgetUserDevices(a.db, existing.Login)
 	if forgetErr != nil {
 		log.Printf("не удалось сбросить устройства сотрудника %d: %v", id, forgetErr)
-		auditFailF(r, user, "kill_sessions", target+" killed="+strconv.Itoa(killed), "db_error: %v", forgetErr)
+		a.auditFailF(r, user, "kill_sessions", target+" killed="+strconv.Itoa(killed), "db_error: %v", forgetErr)
 	} else {
-		auditOK(r, user, "kill_sessions", target+" killed="+strconv.Itoa(killed)+" devices_reset=1")
+		a.auditOK(r, user, "kill_sessions", target+" killed="+strconv.Itoa(killed)+" devices_reset=1")
 	}
 	http.Redirect(w, r, configRedirectURL(
 		groupsDir, groupsPage,
@@ -524,11 +528,12 @@ func parseOrZero(s string) int64 {
 }
 
 func (a *App) generatePasswordHandler(w http.ResponseWriter, r *http.Request) {
-	user, ok := currentUser(r)
+	s, ok := sessionFromContext(r)
 	if !ok {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
+	user := s.User
 	if r.Method != http.MethodGet {
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
@@ -559,11 +564,12 @@ func (a *App) generatePasswordHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) nextEmployeeIDHandler(w http.ResponseWriter, r *http.Request) {
-	user, ok := currentUser(r)
+	s, ok := sessionFromContext(r)
 	if !ok {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
+	user := s.User
 	if r.Method != http.MethodGet {
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return

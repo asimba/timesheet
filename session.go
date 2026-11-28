@@ -1,10 +1,10 @@
 package main
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
-	"context"
 	"encoding/hex"
 	"log"
 	"net/http"
@@ -38,6 +38,19 @@ var (
 	sessionsMu sync.RWMutex
 )
 
+type ctxKey int
+
+const sessionCtxKey ctxKey = 0
+
+func withSession(r *http.Request, s Session) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), sessionCtxKey, s))
+}
+
+func sessionFromContext(r *http.Request) (Session, bool) {
+	s, ok := r.Context().Value(sessionCtxKey).(Session)
+	return s, ok
+}
+
 func newToken() (string, error) {
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
@@ -64,7 +77,7 @@ func newCSRFToken(sessionToken string) (string, error) {
 	return hex.EncodeToString(mac.Sum(nil)), nil
 }
 
-func setSession(w http.ResponseWriter, r *http.Request, s Session, maxAge int) error {
+func (a *App) setSession(w http.ResponseWriter, r *http.Request, s Session, maxAge int) error {
 	token, err := newToken()
 	if err != nil {
 		return err
@@ -76,7 +89,11 @@ func setSession(w http.ResponseWriter, r *http.Request, s Session, maxAge int) e
 	s.CSRFToken = csrf
 	ttl := time.Duration(maxAge) * time.Second
 	s.ExpiresAt = time.Now().Add(ttl)
-	s.IP = clientIP(r)
+	if a.cfg.SessionBindIP {
+		s.IP = a.clientIP(r)
+	} else {
+		s.IP = ""
+	}
 	s.UserAgent = r.UserAgent()
 	sessionsMu.Lock()
 	for tok, existing := range sessions {
@@ -97,7 +114,7 @@ func setSession(w http.ResponseWriter, r *http.Request, s Session, maxAge int) e
 	return nil
 }
 
-func currentSession(w http.ResponseWriter, r *http.Request, maxAge int) (Session, bool) {
+func (a *App) currentSession(w http.ResponseWriter, r *http.Request, maxAge int) (Session, bool) {
 	c, err := r.Cookie("session")
 	if err != nil {
 		return Session{}, false
@@ -109,16 +126,16 @@ func currentSession(w http.ResponseWriter, r *http.Request, maxAge int) (Session
 		ok = false
 	}
 	if ok {
-		if s.IP != "" && clientIP(r) != s.IP {
+		if s.IP != "" && a.clientIP(r) != s.IP {
 			delete(sessions, c.Value)
 			sessionsMu.Unlock()
-			log.Printf("[AUDIT] ip=%s user=%s action=extend_session target=session result=fail reason=ip_changed", clientIP(r), s.User)
+			log.Printf("[AUDIT] ip=%s user=%s action=extend_session target=session result=fail reason=ip_changed", a.clientIP(r), s.User)
 			return Session{}, false
 		}
 		if s.UserAgent != "" && r.UserAgent() != s.UserAgent {
 			delete(sessions, c.Value)
 			sessionsMu.Unlock()
-			log.Printf("[AUDIT] ip=%s user=%s action=extend_session target=session result=fail reason=ua_changed", clientIP(r), s.User)
+			log.Printf("[AUDIT] ip=%s user=%s action=extend_session target=session result=fail reason=ua_changed", a.clientIP(r), s.User)
 			return Session{}, false
 		}
 		now := time.Now()
@@ -127,7 +144,7 @@ func currentSession(w http.ResponseWriter, r *http.Request, maxAge int) (Session
 		sessions[c.Value] = s
 		sessionsMu.Unlock()
 		if shouldAudit {
-			log.Printf("[AUDIT] ip=%s user=%s action=extend_session target=session result=ok", clientIP(r), s.User)
+			log.Printf("[AUDIT] ip=%s user=%s action=extend_session target=session result=ok", a.clientIP(r), s.User)
 		}
 		http.SetCookie(w, &http.Cookie{
 			Name:     "session",

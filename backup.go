@@ -93,7 +93,7 @@ func (a *App) makeSQLDump(dst string) error {
 	}
 	rows, err := a.db.Query(`SELECT type, name, sql FROM sqlite_master
 		WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'
-		ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 ELSE 2 END, name`)
+		ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'view' THEN 1 WHEN 'trigger' THEN 2 WHEN 'index' THEN 3 ELSE 4 END, name`)
 	if err != nil {
 		return err
 	}
@@ -126,6 +126,22 @@ func (a *App) makeSQLDump(dst string) error {
 	}
 	if err := a.dumpAllTables(f); err != nil {
 		return err
+	}
+	for _, o := range objs {
+		if o.typ != "view" {
+			continue
+		}
+		if _, err := fmt.Fprintf(f, "%s;\n\n", o.sql); err != nil {
+			return err
+		}
+	}
+	for _, o := range objs {
+		if o.typ != "trigger" {
+			continue
+		}
+		if _, err := fmt.Fprintf(f, "%s;\n\n", o.sql); err != nil {
+			return err
+		}
 	}
 	for _, o := range objs {
 		if o.typ != "index" {

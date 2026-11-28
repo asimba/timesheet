@@ -544,6 +544,9 @@ func deleteEmployee(db *sql.DB, id int64) (int64, error) {
 }
 
 func addWorkEntry(db *sql.DB, e WorkEntry) (int64, error) {
+	if canon, ok := normalizeHHMM(e.StartTime); ok {
+		e.StartTime = canon
+	}
 	res, err := db.Exec(`
 		INSERT INTO work_entries (employee_id, project_id, work_date, start_time, duration_minutes, comment)
 		VALUES (?, ?, ?, ?, ?, ?)
@@ -720,6 +723,9 @@ func getWorkEntry(db *sql.DB, id int64) (*WorkEntry, error) {
 }
 
 func updateWorkEntry(db *sql.DB, w WorkEntry) error {
+	if canon, ok := normalizeHHMM(w.StartTime); ok {
+		w.StartTime = canon
+	}
 	res, err := db.Exec(`
 		UPDATE work_entries
 		SET project_id = ?, work_date = ?, start_time = ?, duration_minutes = ?, comment = ?

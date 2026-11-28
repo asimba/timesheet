@@ -15,11 +15,12 @@ const (
 )
 
 func (a *App) configPageHandler(w http.ResponseWriter, r *http.Request) {
-	user, ok := currentUser(r)
+	s, ok := sessionFromContext(r)
 	if !ok {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
+	user := s.User
 	groupsDir := normalizeGroupsDir(r.URL.Query().Get("groups_dir"))
 	groupsPage := normalizeGroupsPage(r.URL.Query().Get("groups_page"))
 	projectsSort := normalizeProjectsSort(r.URL.Query().Get("projects_sort"))

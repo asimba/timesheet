@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -63,6 +64,103 @@ func checkOrphanedReferences(db *sql.DB) {
 	}
 }
 
+func checkNonCanonicalStartTimes(db *sql.DB) {
+	rows, err := db.Query(`SELECT id, employee_id, work_date, start_time FROM work_entries`)
+	if err != nil {
+		log.Printf("диагностика времени: ошибка чтения work_entries: %v", err)
+		return
+	}
+	defer rows.Close()
+	type bad struct {
+		id         int64
+		employeeID int64
+		workDate   string
+		startTime  string
+	}
+	var bads []bad
+	for rows.Next() {
+		var b bad
+		if err := rows.Scan(&b.id, &b.employeeID, &b.workDate, &b.startTime); err != nil {
+			log.Printf("диагностика времени: ошибка сканирования: %v", err)
+			return
+		}
+		canon, ok := normalizeHHMM(b.startTime)
+		if !ok || canon != b.startTime {
+			bads = append(bads, b)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		log.Printf("диагностика времени: ошибка итерации: %v", err)
+		return
+	}
+	if len(bads) == 0 {
+		return
+	}
+	log.Printf("ВНИМАНИЕ: обнаружены неканоничные значения start_time: %d записей. "+
+		"Сортировка и проверка пересечений могут работать неверно. "+
+		"Запустите миграцию (см. руководство администратора).", len(bads))
+	for i, b := range bads {
+		if i >= 10 {
+			log.Printf("... и ещё %d записей", len(bads)-10)
+			break
+		}
+		log.Printf("  work_entry id=%d employee_id=%d date=%s start_time=%q",
+			b.id, b.employeeID, b.workDate, b.startTime)
+	}
+}
+
+func migrateStartTimes(db *sql.DB) error {
+	rows, err := db.Query(`SELECT id, start_time FROM work_entries`)
+	if err != nil {
+		return err
+	}
+	type fix struct {
+		id    int64
+		canon string
+	}
+	var fixes []fix
+	for rows.Next() {
+		var id int64
+		var st string
+		if err := rows.Scan(&id, &st); err != nil {
+			rows.Close()
+			return err
+		}
+		canon, ok := normalizeHHMM(st)
+		if ok && canon != st {
+			fixes = append(fixes, fix{id: id, canon: canon})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	if len(fixes) == 0 {
+		return nil
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	stmt, err := tx.Prepare(`UPDATE work_entries SET start_time = ? WHERE id = ?`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for _, f := range fixes {
+		if _, err := stmt.Exec(f.canon, f.id); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	log.Printf("миграция start_time: исправлено %d записей", len(fixes))
+	return nil
+}
+
 func main() {
 	configPath := flag.String("config", "config.json", "путь к файлу конфигурации")
 	flag.Parse()
@@ -89,6 +187,10 @@ func main() {
 	}
 	defer db.Close()
 	checkOrphanedReferences(db)
+	checkNonCanonicalStartTimes(db)
+	if err := migrateStartTimes(db); err != nil {
+		log.Printf("миграция start_time: ошибка: %v", err)
+	}
 	app := &App{cfg: cfg, db: db}
 	tmpl, err := buildTemplates(app)
 	if err != nil {
@@ -106,8 +208,15 @@ func main() {
 		log.Fatalf("не удалось получить поддерево web/static из embed.FS: %v", err)
 	}
 	staticFS := http.FileServer(http.FS(staticRoot))
+	staticHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/") {
+			http.NotFound(w, r)
+			return
+		}
+		staticFS.ServeHTTP(w, r)
+	})
 	mux := http.NewServeMux()
-	mux.Handle("/static/", http.StripPrefix("/static/", staticFS))
+	mux.Handle("/static/", http.StripPrefix("/static/", staticHandler))
 	mux.HandleFunc("/", app.loginHandler)
 	mux.HandleFunc("/login", app.loginHandler)
 	mux.HandleFunc("/logout", app.logoutHandler)
@@ -139,7 +248,7 @@ func main() {
 	mux.HandleFunc("/employees/stats/individual", app.requireAdmin(app.individualEmployeeStatsExportHandler))
 	mux.HandleFunc("/api/generate-password", app.requireAdmin(app.generatePasswordHandler))
 	mux.HandleFunc("/api/next-employee-id", app.requireAdmin(app.nextEmployeeIDHandler))
-	handler := gzipMiddleware(securityHeadersMiddleware(app.csrfMiddleware(mux)))
+	handler := gzipMiddleware(app.csrfMiddleware(mux))
 	addr := cfg.ListenAddr + ":" + strconv.Itoa(cfg.ListenPort)
 	srv := &http.Server{
 		Addr:              addr,

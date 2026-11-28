@@ -10,11 +10,11 @@ func (a *App) logoutHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if user, ok := currentUser(r); ok {
-		auditOK(r, user, "logout", "session")
+		a.auditOK(r, user, "logout", "session")
 		if err := forgetUserDevices(a.db, user); err != nil {
-			auditFailF(r, user, "logout_all_devices", "devices", "db_error: %v", err)
+			a.auditFailF(r, user, "logout_all_devices", "devices", "db_error: %v", err)
 		} else {
-			auditOK(r, user, "logout_all_devices", "devices")
+			a.auditOK(r, user, "logout_all_devices", "devices")
 		}
 	}
 	destroySession(w, r)

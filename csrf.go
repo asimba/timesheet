@@ -16,17 +16,22 @@ func (a *App) csrfMiddleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		s, ok := currentSession(w, r, a.cfg.SessionTTLMinutes*60)
+		s, ok := sessionFromContext(r)
 		if !ok {
-			next.ServeHTTP(w, r)
-			return
+			var okCur bool
+			s, okCur = a.currentSession(w, r, a.cfg.SessionTTLMinutes*60)
+			if !okCur {
+				next.ServeHTTP(w, r)
+				return
+			}
+			r = withSession(r, s)
 		}
 		token := r.FormValue(csrfFormField)
 		if token == "" {
 			token = r.Header.Get(csrfHeaderName)
 		}
 		if !constantTimeEqual(token, s.CSRFToken) {
-			auditFail(r, s.User, "csrf", "request", "invalid_token")
+			a.auditFail(r, s.User, "csrf", "request", "invalid_token")
 			http.Error(w, "Forbidden", http.StatusForbidden)
 			return
 		}
@@ -44,6 +49,9 @@ func constantTimeEqual(a, b string) bool {
 func (a *App) csrfTokenForTemplate(r *http.Request) string {
 	if r == nil {
 		return ""
+	}
+	if s, ok := sessionFromContext(r); ok {
+		return s.CSRFToken
 	}
 	c, err := r.Cookie("session")
 	if err != nil {

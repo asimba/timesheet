@@ -12,48 +12,81 @@ func isIP(s string) bool {
 	return net.ParseIP(s) != nil
 }
 
-func clientIP(r *http.Request) string {
-	if r == nil {
-		return "unknown"
-	}
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		for _, part := range strings.Split(xff, ",") {
-			candidate := strings.TrimSpace(part)
-			if isIP(candidate) {
-				return candidate
-			}
+func ipInNets(ip net.IP, nets []*net.IPNet) bool {
+	for _, n := range nets {
+		if n.Contains(ip) {
+			return true
 		}
 	}
-	if xrip := strings.TrimSpace(r.Header.Get("X-Real-IP")); xrip != "" && isIP(xrip) {
-		return xrip
-	}
+	return false
+}
+
+func remoteHost(r *http.Request) string {
 	addr := strings.TrimSpace(r.RemoteAddr)
 	if addr == "" {
-		return "unknown"
+		return ""
 	}
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
 		if isIP(addr) {
 			return addr
 		}
-		return "unknown"
+		return ""
 	}
 	if isIP(host) {
 		return host
 	}
-	return "unknown"
+	return ""
 }
 
-func auditOK(r *http.Request, user, action, target string) {
-	log.Printf("[AUDIT] ip=%s user=%s action=%s target=%s result=ok", clientIP(r), user, action, target)
+func (a *App) clientIP(r *http.Request) string {
+	if r == nil {
+		return "unknown"
+	}
+	remote := remoteHost(r)
+	if remote == "" {
+		return "unknown"
+	}
+	remoteIP := net.ParseIP(remote)
+	if remoteIP == nil {
+		return "unknown"
+	}
+	if len(a.cfg.TrustedNets) == 0 || !ipInNets(remoteIP, a.cfg.TrustedNets) {
+		return remote
+	}
+	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+		parts := strings.Split(xff, ",")
+		for i := len(parts) - 1; i >= 0; i-- {
+			candidate := strings.TrimSpace(parts[i])
+			if candidate == "" {
+				continue
+			}
+			ip := net.ParseIP(candidate)
+			if ip == nil {
+				continue
+			}
+			if ipInNets(ip, a.cfg.TrustedNets) {
+				continue
+			}
+			return candidate
+		}
+	}
+	if xrip := strings.TrimSpace(r.Header.Get("X-Real-IP")); xrip != "" && isIP(xrip) {
+		return xrip
+	}
+	return remote
 }
 
-func auditFail(r *http.Request, user, action, target, reason string) {
-	log.Printf("[AUDIT] ip=%s user=%s action=%s target=%s result=fail reason=%s", clientIP(r), user, action, target, reason)
+func (a *App) auditOK(r *http.Request, user, action, target string) {
+	log.Printf("[AUDIT] ip=%s user=%s action=%s target=%s result=ok", a.clientIP(r), user, action, target)
 }
 
-func auditFailF(r *http.Request, user, action, target, format string, args ...any) {
-	auditFail(r, user, action, target, fmt.Sprintf(format, args...))
+func (a *App) auditFail(r *http.Request, user, action, target, reason string) {
+	log.Printf("[AUDIT] ip=%s user=%s action=%s target=%s result=fail reason=%s", a.clientIP(r), user, action, target, reason)
+}
+
+func (a *App) auditFailF(r *http.Request, user, action, target, format string, args ...any) {
+	a.auditFail(r, user, action, target, fmt.Sprintf(format, args...))
 }
 
 func targetGroup(id int64, name string) string {
@@ -79,13 +112,13 @@ func targetEmployee(id int64, login string) string {
 
 func (a *App) auditOKWorkEntry(r *http.Request, user, action string, id, employeeID, projectID int64, workDate, startTime string, duration int64) {
 	log.Printf("[AUDIT] ip=%s user=%s action=%s target=work_entry(id=%d, employee_id=%d, project_id=%d, date=%s, start=%s, duration_min=%d) result=ok",
-		clientIP(r), user, action, id, employeeID, projectID, workDate, startTime, duration)
+		a.clientIP(r), user, action, id, employeeID, projectID, workDate, startTime, duration)
 }
 
 func (a *App) auditFailWorkEntry(r *http.Request, user, action, target, reason string) {
-	log.Printf("[AUDIT] ip=%s user=%s action=%s target=%s result=fail reason=%s", clientIP(r), user, action, target, reason)
+	log.Printf("[AUDIT] ip=%s user=%s action=%s target=%s result=fail reason=%s", a.clientIP(r), user, action, target, reason)
 }
 
 func (a *App) auditFailWorkEntryF(r *http.Request, user, action, target, format string, args ...any) {
-	log.Printf("[AUDIT] ip=%s user=%s action=%s target=%s result=fail reason=%s", clientIP(r), user, action, target, fmt.Sprintf(format, args...))
+	log.Printf("[AUDIT] ip=%s user=%s action=%s target=%s result=fail reason=%s", a.clientIP(r), user, action, target, fmt.Sprintf(format, args...))
 }

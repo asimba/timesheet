@@ -52,11 +52,12 @@ func configRedirectURL(
 }
 
 func (a *App) addGroupHandler(w http.ResponseWriter, r *http.Request) {
-	user, ok := currentUser(r)
+	s, ok := sessionFromContext(r)
 	if !ok {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
+	user := s.User
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
@@ -78,19 +79,19 @@ func (a *App) addGroupHandler(w http.ResponseWriter, r *http.Request) {
 			})
 	}
 	if name == "" {
-		auditFail(r, user, "create", target, "empty_name")
+		a.auditFail(r, user, "create", target, "empty_name")
 		reRenderWithError("Наименование не может быть пустым")
 		return
 	}
 	if len([]rune(name)) > 200 {
-		auditFail(r, user, "create", target, "name_too_long")
+		a.auditFail(r, user, "create", target, "name_too_long")
 		reRenderWithError("Наименование слишком длинное (макс. 200 символов)")
 		return
 	}
 	id, err := addGroup(a.db, name)
 	switch {
 	case err == nil:
-		auditOK(r, user, "create", targetGroup(id, name))
+		a.auditOK(r, user, "create", targetGroup(id, name))
 		http.Redirect(w, r, configRedirectURL(
 			groupsDir, groupsPage,
 			projectsSort, projectsDir, projectsPage,
@@ -99,21 +100,22 @@ func (a *App) addGroupHandler(w http.ResponseWriter, r *http.Request) {
 			projectsSearch,
 		), http.StatusSeeOther)
 	case errors.Is(err, errDuplicateGroup):
-		auditFail(r, user, "create", target, "duplicate_name")
+		a.auditFail(r, user, "create", target, "duplicate_name")
 		reRenderWithError("Группа с таким наименованием уже существует")
 	default:
 		log.Printf("ошибка вставки группы: %v", err)
-		auditFailF(r, user, "create", target, "db_error: %v", err)
+		a.auditFailF(r, user, "create", target, "db_error: %v", err)
 		reRenderWithError("Не удалось сохранить группу")
 	}
 }
 
 func (a *App) editGroupHandler(w http.ResponseWriter, r *http.Request) {
-	user, ok := currentUser(r)
+	s, ok := sessionFromContext(r)
 	if !ok {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
+	user := s.User
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
@@ -124,7 +126,7 @@ func (a *App) editGroupHandler(w http.ResponseWriter, r *http.Request) {
 	idStr := strings.TrimSpace(r.FormValue("id"))
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil || id <= 0 {
-		auditFail(r, user, "update", "group(id="+idStr+")", "invalid_id")
+		a.auditFail(r, user, "update", "group(id="+idStr+")", "invalid_id")
 		a.renderConfigPageWith(w, r, user,
 			groupsDir, groupsPage,
 			projectsSort, projectsDir, projectsPage, projectsSearch,
@@ -151,19 +153,19 @@ func (a *App) editGroupHandler(w http.ResponseWriter, r *http.Request) {
 			})
 	}
 	if name == "" {
-		auditFail(r, user, "update", target, "empty_name")
+		a.auditFail(r, user, "update", target, "empty_name")
 		reRenderWithEdit("Наименование не может быть пустым")
 		return
 	}
 	if len([]rune(name)) > 200 {
-		auditFail(r, user, "update", target, "name_too_long")
+		a.auditFail(r, user, "update", target, "name_too_long")
 		reRenderWithEdit("Наименование слишком длинное (макс. 200 символов)")
 		return
 	}
 	err = updateGroup(a.db, Group{ID: id, Name: name})
 	switch {
 	case err == nil:
-		auditOK(r, user, "update", target)
+		a.auditOK(r, user, "update", target)
 		http.Redirect(w, r, configRedirectURL(
 			groupsDir, groupsPage,
 			projectsSort, projectsDir, projectsPage,
@@ -172,10 +174,10 @@ func (a *App) editGroupHandler(w http.ResponseWriter, r *http.Request) {
 			projectsSearch,
 		), http.StatusSeeOther)
 	case errors.Is(err, errDuplicateGroup):
-		auditFail(r, user, "update", target, "duplicate_name")
+		a.auditFail(r, user, "update", target, "duplicate_name")
 		reRenderWithEdit("Группа с таким наименованием уже существует")
 	case errors.Is(err, errGroupNotFound):
-		auditFail(r, user, "update", target, "not_found")
+		a.auditFail(r, user, "update", target, "not_found")
 		a.renderConfigPageWith(w, r, user,
 			groupsDir, groupsPage,
 			projectsSort, projectsDir, projectsPage, projectsSearch,
@@ -187,17 +189,18 @@ func (a *App) editGroupHandler(w http.ResponseWriter, r *http.Request) {
 			})
 	default:
 		log.Printf("ошибка обновления группы: %v", err)
-		auditFailF(r, user, "update", target, "db_error: %v", err)
+		a.auditFailF(r, user, "update", target, "db_error: %v", err)
 		reRenderWithEdit("Не удалось сохранить изменения")
 	}
 }
 
 func (a *App) deleteGroupHandler(w http.ResponseWriter, r *http.Request) {
-	user, ok := currentUser(r)
+	s, ok := sessionFromContext(r)
 	if !ok {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
+	user := s.User
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
@@ -208,7 +211,7 @@ func (a *App) deleteGroupHandler(w http.ResponseWriter, r *http.Request) {
 	idStr := strings.TrimSpace(r.FormValue("id"))
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil || id <= 0 {
-		auditFail(r, user, "delete", "group(id="+idStr+")", "invalid_id")
+		a.auditFail(r, user, "delete", "group(id="+idStr+")", "invalid_id")
 		a.renderConfigPageWith(w, r, user,
 			groupsDir, groupsPage,
 			projectsSort, projectsDir, projectsPage, projectsSearch,
@@ -223,7 +226,7 @@ func (a *App) deleteGroupHandler(w http.ResponseWriter, r *http.Request) {
 	g, err := getGroup(a.db, id)
 	if err != nil {
 		if errors.Is(err, errGroupNotFound) {
-			auditFail(r, user, "delete", targetGroup(id, ""), "not_found")
+			a.auditFail(r, user, "delete", targetGroup(id, ""), "not_found")
 			a.renderConfigPageWith(w, r, user,
 				groupsDir, groupsPage,
 				projectsSort, projectsDir, projectsPage, projectsSearch,
@@ -236,7 +239,7 @@ func (a *App) deleteGroupHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		log.Printf("ошибка чтения группы: %v", err)
-		auditFailF(r, user, "delete", targetGroup(id, ""), "db_error: %v", err)
+		a.auditFailF(r, user, "delete", targetGroup(id, ""), "db_error: %v", err)
 		a.renderConfigPageWith(w, r, user,
 			groupsDir, groupsPage,
 			projectsSort, projectsDir, projectsPage, projectsSearch,
@@ -252,7 +255,7 @@ func (a *App) deleteGroupHandler(w http.ResponseWriter, r *http.Request) {
 	err = deleteGroup(a.db, id)
 	switch {
 	case err == nil:
-		auditOK(r, user, "delete", target)
+		a.auditOK(r, user, "delete", target)
 		http.Redirect(w, r, configRedirectURL(
 			groupsDir, groupsPage,
 			projectsSort, projectsDir, projectsPage,
@@ -261,7 +264,7 @@ func (a *App) deleteGroupHandler(w http.ResponseWriter, r *http.Request) {
 			projectsSearch,
 		), http.StatusSeeOther)
 	case errors.Is(err, errGroupHasEmployees):
-		auditFail(r, user, "delete", target, "has_employees")
+		a.auditFail(r, user, "delete", target, "has_employees")
 		a.renderConfigPageWith(w, r, user,
 			groupsDir, groupsPage,
 			projectsSort, projectsDir, projectsPage, projectsSearch,
@@ -272,7 +275,7 @@ func (a *App) deleteGroupHandler(w http.ResponseWriter, r *http.Request) {
 				d.PageError = "Нельзя удалить отдел: к нему прикреплены сотрудники"
 			})
 	case errors.Is(err, errGroupNotFound):
-		auditFail(r, user, "delete", target, "not_found")
+		a.auditFail(r, user, "delete", target, "not_found")
 		a.renderConfigPageWith(w, r, user,
 			groupsDir, groupsPage,
 			projectsSort, projectsDir, projectsPage, projectsSearch,
@@ -284,7 +287,7 @@ func (a *App) deleteGroupHandler(w http.ResponseWriter, r *http.Request) {
 			})
 	default:
 		log.Printf("ошибка удаления группы: %v", err)
-		auditFailF(r, user, "delete", target, "db_error: %v", err)
+		a.auditFailF(r, user, "delete", target, "db_error: %v", err)
 		a.renderConfigPageWith(w, r, user,
 			groupsDir, groupsPage,
 			projectsSort, projectsDir, projectsPage, projectsSearch,

@@ -58,7 +58,7 @@ func setAttachmentHeaders(w http.ResponseWriter, filename string, contentLength 
 }
 
 func (a *App) exportTimesheetsHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := currentSession(w, r, a.cfg.SessionTTLMinutes*60)
+	s, ok := sessionFromContext(r)
 	if !ok {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
@@ -146,12 +146,12 @@ func (a *App) exportTimesheetsHandler(w http.ResponseWriter, r *http.Request) {
 	if _, err := w.Write(xlsxBytes); err != nil {
 		log.Printf("экспорт: ошибка записи ответа: %v", err)
 	}
-	auditOK(r, s.User, "export_timesheets",
+	a.auditOK(r, s.User, "export_timesheets",
 		targetEmployee(emp.ID, emp.Login)+" scope="+scope+" month="+worksMonth)
 }
 
 func (a *App) groupStatsExportHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := currentSession(w, r, a.cfg.SessionTTLMinutes*60)
+	s, ok := sessionFromContext(r)
 	if !ok {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
@@ -229,11 +229,11 @@ func (a *App) groupStatsExportHandler(w http.ResponseWriter, r *http.Request) {
 	if _, err := w.Write(xlsxBytes); err != nil {
 		log.Printf("экспорт статистики отдела: ошибка записи ответа: %v", err)
 	}
-	auditOK(r, s.User, "export_group_stats", targetGroup(group.ID, group.Name)+" scope="+scope)
+	a.auditOK(r, s.User, "export_group_stats", targetGroup(group.ID, group.Name)+" scope="+scope)
 }
 
 func (a *App) employeeStatsExportHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := currentSession(w, r, a.cfg.SessionTTLMinutes*60)
+	s, ok := sessionFromContext(r)
 	if !ok {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
@@ -304,11 +304,11 @@ func (a *App) employeeStatsExportHandler(w http.ResponseWriter, r *http.Request)
 	if _, err := w.Write(xlsxBytes); err != nil {
 		log.Printf("экспорт статистики сотрудников: ошибка записи ответа: %v", err)
 	}
-	auditOK(r, s.User, "export_employee_stats", targetGroup(group.ID, group.Name)+" scope="+scope)
+	a.auditOK(r, s.User, "export_employee_stats", targetGroup(group.ID, group.Name)+" scope="+scope)
 }
 
 func (a *App) projectStatsExportHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := currentSession(w, r, a.cfg.SessionTTLMinutes*60)
+	s, ok := sessionFromContext(r)
 	if !ok {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
@@ -390,7 +390,7 @@ func (a *App) projectStatsExportHandler(w http.ResponseWriter, r *http.Request) 
 	if _, err := w.Write(xlsxBytes); err != nil {
 		log.Printf("экспорт статистики проекта: ошибка записи ответа: %v", err)
 	}
-	auditOK(r, s.User, "export_project_stats", targetProject(project.ID, project.Name, project.Code)+" scope="+scope)
+	a.auditOK(r, s.User, "export_project_stats", targetProject(project.ID, project.Name, project.Code)+" scope="+scope)
 }
 
 func buildTimesheetXLSX(emp *Employee, worksMonth string, entries []WorkEntry) ([]byte, error) {
@@ -783,7 +783,7 @@ func buildSheetXML(emp *Employee, worksMonth string, entries []WorkEntry) string
 	fmt.Fprintf(&b, `<c r="A2" t="inlineStr" s="6"><is><t xml:space="preserve">%s</t></is></c>`,
 		xmlEscape("Отдел"))
 	fmt.Fprintf(&b, `<c r="C2" t="inlineStr" s="0"><is><t xml:space="preserve">%s</t></is></c>`,
-		xmlEscape(emp.GroupName))
+			xmlEscape(emp.GroupName))
 	b.WriteString(`</row>`)
 	fmt.Fprintf(&b, `<row r="3">`)
 	fmt.Fprintf(&b, `<c r="A3" t="inlineStr" s="6"><is><t xml:space="preserve">%s</t></is></c>`,
@@ -979,10 +979,17 @@ func buildGroupStatsSheetXML(group *Group, worksMonth string, entries []WorkEntr
 		fmt.Fprintf(&b, `<c r="C%d" s="10"><v>%s</v></c>`, rowNum, strconv.FormatFloat(durVal, 'f', -1, 64))
 		shifts := float64(rd.duration) / 480.0
 		fmt.Fprintf(&b, `<c r="D%d" s="12"><f>C%d*1440/480</f><v>%s</v></c>`, rowNum, rowNum, strconv.FormatFloat(shifts, 'f', -1, 64))
+		sort.SliceStable(rd.employees, func(i, j int) bool {
+		    di, dj := rd.empDuration[rd.employees[i]], rd.empDuration[rd.employees[j]]
+		    if di != dj {
+		        return di > dj
+		    }
+		    return rd.employees[i] < rd.employees[j]
+		})
 		empList := make([]string, 0, len(rd.employees))
 		for _, name := range rd.employees {
-			days := float64(rd.empDuration[name]) / 480.0
-			empList = append(empList, fmt.Sprintf("%s (%.2f раб.дн.)", name, days))
+		    days := float64(rd.empDuration[name]) / 480.0
+		    empList = append(empList, fmt.Sprintf("%s (%.2f раб.дн.)", name, days))
 		}
 		fmt.Fprintf(&b, `<c r="E%d" t="inlineStr" s="14"><is><t xml:space="preserve">%s</t></is></c>`,
 			rowNum, xmlEscape(strings.Join(empList, ",\n")))
@@ -1207,10 +1214,17 @@ func buildProjectStatsSheetXML(project *Project, worksMonth string, entries []Wo
 		fmt.Fprintf(&b, `<c r="C%d" s="10"><v>%s</v></c>`, rowNum, strconv.FormatFloat(durVal, 'f', -1, 64))
 		shifts := float64(rd.duration) / 480.0
 		fmt.Fprintf(&b, `<c r="D%d" s="12"><f>C%d*1440/480</f><v>%s</v></c>`, rowNum, rowNum, strconv.FormatFloat(shifts, 'f', -1, 64))
+		sort.SliceStable(rd.employees, func(i, j int) bool {
+		    di, dj := rd.empDuration[rd.employees[i]], rd.empDuration[rd.employees[j]]
+		    if di != dj {
+		        return di > dj
+		    }
+		    return rd.employees[i] < rd.employees[j]
+		})
 		empList := make([]string, 0, len(rd.employees))
 		for _, name := range rd.employees {
-			days := float64(rd.empDuration[name]) / 480.0
-			empList = append(empList, fmt.Sprintf("%s (%.2f раб.дн.)", name, days))
+		    days := float64(rd.empDuration[name]) / 480.0
+		    empList = append(empList, fmt.Sprintf("%s (%.2f раб.дн.)", name, days))
 		}
 		fmt.Fprintf(&b, `<c r="E%d" t="inlineStr" s="14"><is><t xml:space="preserve">%s</t></is></c>`,
 			rowNum, xmlEscape(strings.Join(empList, ",\n")))
@@ -1321,7 +1335,7 @@ const rootRelsXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 </Relationships>`
 
 func (a *App) individualEmployeeStatsExportHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := currentSession(w, r, a.cfg.SessionTTLMinutes*60)
+	s, ok := sessionFromContext(r)
 	if !ok {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
@@ -1393,7 +1407,7 @@ func (a *App) individualEmployeeStatsExportHandler(w http.ResponseWriter, r *htt
 	if _, err := w.Write(xlsxBytes); err != nil {
 		log.Printf("экспорт статистики сотрудника: ошибка записи ответа: %v", err)
 	}
-	auditOK(r, s.User, "export_individual_employee_stats", targetEmployee(emp.ID, emp.Login)+" scope="+scope)
+	a.auditOK(r, s.User, "export_individual_employee_stats", targetEmployee(emp.ID, emp.Login)+" scope="+scope)
 }
 
 func buildIndividualEmployeeStatsXLSX(groupName, empName string, sheets []employeeSheetData) ([]byte, error) {
@@ -1539,7 +1553,7 @@ func buildIndividualEmployeeStatsSheetXML(groupName, empName, worksMonth string,
 }
 
 func (a *App) exportEmployeesCSVHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := currentSession(w, r, a.cfg.SessionTTLMinutes*60)
+	s, ok := sessionFromContext(r)
 	if !ok {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
@@ -1578,11 +1592,11 @@ func (a *App) exportEmployeesCSVHandler(w http.ResponseWriter, r *http.Request) 
 	if err := cw.Error(); err != nil {
 		log.Printf("экспорт сотрудников (csv): ошибка flush: %v", err)
 	}
-	auditOK(r, s.User, "export_employees_csv", "employees(count="+strconv.Itoa(len(employees))+")")
+	a.auditOK(r, s.User, "export_employees_csv", "employees(count="+strconv.Itoa(len(employees))+")")
 }
 
 func (a *App) exportEmployeesXLSXHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := currentSession(w, r, a.cfg.SessionTTLMinutes*60)
+	s, ok := sessionFromContext(r)
 	if !ok {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
@@ -1612,7 +1626,7 @@ func (a *App) exportEmployeesXLSXHandler(w http.ResponseWriter, r *http.Request)
 	if _, err := w.Write(data); err != nil {
 		log.Printf("экспорт сотрудников (xlsx): ошибка записи ответа: %v", err)
 	}
-	auditOK(r, s.User, "export_employees_xlsx", "employees(count="+strconv.Itoa(len(employees))+")")
+	a.auditOK(r, s.User, "export_employees_xlsx", "employees(count="+strconv.Itoa(len(employees))+")")
 }
 
 func buildEmployeesXLSX(employees []Employee) ([]byte, error) {
@@ -1721,7 +1735,7 @@ func buildEmployeesSheetXML(employees []Employee) string {
 }
 
 func (a *App) exportGroupsCSVHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := currentSession(w, r, a.cfg.SessionTTLMinutes*60)
+	s, ok := sessionFromContext(r)
 	if !ok {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
@@ -1760,11 +1774,11 @@ func (a *App) exportGroupsCSVHandler(w http.ResponseWriter, r *http.Request) {
 	if err := cw.Error(); err != nil {
 		log.Printf("экспорт отделов (csv): ошибка flush: %v", err)
 	}
-	auditOK(r, s.User, "export_groups_csv", "groups(count="+strconv.Itoa(len(groups))+")")
+	a.auditOK(r, s.User, "export_groups_csv", "groups(count="+strconv.Itoa(len(groups))+")")
 }
 
 func (a *App) exportGroupsXLSXHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := currentSession(w, r, a.cfg.SessionTTLMinutes*60)
+	s, ok := sessionFromContext(r)
 	if !ok {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
@@ -1794,7 +1808,7 @@ func (a *App) exportGroupsXLSXHandler(w http.ResponseWriter, r *http.Request) {
 	if _, err := w.Write(data); err != nil {
 		log.Printf("экспорт отделов (xlsx): ошибка записи ответа: %v", err)
 	}
-	auditOK(r, s.User, "export_groups_xlsx", "groups(count="+strconv.Itoa(len(groups))+")")
+	a.auditOK(r, s.User, "export_groups_xlsx", "groups(count="+strconv.Itoa(len(groups))+")")
 }
 
 func buildGroupsXLSX(groups []Group) ([]byte, error) {
@@ -1878,7 +1892,7 @@ func buildGroupsSheetXML(groups []Group) string {
 }
 
 func (a *App) exportProjectsCSVHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := currentSession(w, r, a.cfg.SessionTTLMinutes*60)
+	s, ok := sessionFromContext(r)
 	if !ok {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
@@ -1917,11 +1931,11 @@ func (a *App) exportProjectsCSVHandler(w http.ResponseWriter, r *http.Request) {
 	if err := cw.Error(); err != nil {
 		log.Printf("экспорт проектов (csv): ошибка flush: %v", err)
 	}
-	auditOK(r, s.User, "export_projects_csv", "projects(count="+strconv.Itoa(len(projects))+")")
+	a.auditOK(r, s.User, "export_projects_csv", "projects(count="+strconv.Itoa(len(projects))+")")
 }
 
 func (a *App) exportProjectsXLSXHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := currentSession(w, r, a.cfg.SessionTTLMinutes*60)
+	s, ok := sessionFromContext(r)
 	if !ok {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
@@ -1951,7 +1965,7 @@ func (a *App) exportProjectsXLSXHandler(w http.ResponseWriter, r *http.Request) 
 	if _, err := w.Write(data); err != nil {
 		log.Printf("экспорт проектов (xlsx): ошибка записи ответа: %v", err)
 	}
-	auditOK(r, s.User, "export_projects_xlsx", "projects(count="+strconv.Itoa(len(projects))+")")
+	a.auditOK(r, s.User, "export_projects_xlsx", "projects(count="+strconv.Itoa(len(projects))+")")
 }
 
 func buildProjectsXLSX(projects []Project) ([]byte, error) {
