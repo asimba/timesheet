@@ -65,9 +65,6 @@ func (a *App) clientIP(r *http.Request) string {
 			if ip == nil {
 				continue
 			}
-			if ipInNets(ip, a.cfg.TrustedNets) {
-				continue
-			}
 			return candidate
 		}
 	}
