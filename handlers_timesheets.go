@@ -392,11 +392,11 @@ func (a *App) addWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 		reRenderWithError("Сотрудник не найден")
 		return
 	}
-	prev, err := getPrevWorkEntry(a.db, employeeID, 0, workDate, startTime)
+	prev, next, err := getPrevAndNextWorkEntries(a.db, employeeID, 0, workDate, startTime)
 	if err != nil {
-		log.Printf("ошибка чтения предыдущей записи табеля: %v", err)
+		log.Printf("ошибка чтения соседних записей табеля: %v", err)
 		a.auditFailWorkEntryF(r, s.User, "create", "work_entry", "db_error: %v", err)
-		reRenderWithError("Не удалось проверить предыдущие записи")
+		reRenderWithError("Не удалось проверить соседние записи")
 		return
 	}
 	if prev != nil {
@@ -410,24 +410,17 @@ func (a *App) addWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 				prev.WorkDate + " " + prev.StartTime + ")")
 			return
 		}
-		if workDate == prev.WorkDate {
-			prevEnd, ok := parseHHMM(prev.StartTime)
-			if !ok {
-				log.Printf("некорректное время в предыдущей записи id=%d", prev.ID)
-			} else {
-				prevEnd += int(prev.DurationMinutes)
-				newStart, ok := parseHHMM(startTime)
-				if ok && newStart < prevEnd {
-					a.auditFailWorkEntry(r, s.User, "create",
-						"work_entry(employee_id="+strconv.FormatInt(employeeID, 10)+
-							", date="+workDate+", start="+startTime+")",
-						"overlaps_previous")
-					reRenderWithError("Новая запись пересекается по времени с предыдущей (" +
-						prev.WorkDate + " " + prev.StartTime + ", длительность " +
-						strconv.FormatInt(prev.DurationMinutes, 10) + " мин.)")
-					return
-				}
-			}
+	}
+	if next != nil {
+		if workDate > next.WorkDate ||
+			(workDate == next.WorkDate && startTime > next.StartTime) {
+			a.auditFailWorkEntry(r, s.User, "create",
+				"work_entry(employee_id="+strconv.FormatInt(employeeID, 10)+
+					", date="+workDate+", start="+startTime+")",
+				"after_next")
+			reRenderWithError("Дата и время новой записи не могут быть позже следующей записи (" +
+				next.WorkDate + " " + next.StartTime + ")")
+			return
 		}
 	}
 	durationMinutes, errMsg := computeDurationMinutes(startTime, mode, endTime, durHStr, durMStr)
@@ -435,6 +428,36 @@ func (a *App) addWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 		a.auditFailWorkEntry(r, s.User, "create", "work_entry", "invalid_duration")
 		reRenderWithError(errMsg)
 		return
+	}
+	newStartMin, _ := parseHHMM(startTime)
+	newEndMin := newStartMin + int(durationMinutes)
+	if prev != nil && workDate == prev.WorkDate {
+		prevStartMin, ok := parseHHMM(prev.StartTime)
+		if ok {
+			prevEndMin := prevStartMin + int(prev.DurationMinutes)
+			if newStartMin < prevEndMin {
+				a.auditFailWorkEntry(r, s.User, "create",
+					"work_entry(employee_id="+strconv.FormatInt(employeeID, 10)+
+						", date="+workDate+", start="+startTime+")",
+					"overlaps_previous")
+				reRenderWithError("Новая запись пересекается по времени с предыдущей (" +
+					prev.WorkDate + " " + prev.StartTime + ", длительность " +
+					strconv.FormatInt(prev.DurationMinutes, 10) + " мин.)")
+				return
+			}
+		}
+	}
+	if next != nil && workDate == next.WorkDate {
+		nextStartMin, ok := parseHHMM(next.StartTime)
+		if ok && newEndMin > nextStartMin {
+			a.auditFailWorkEntry(r, s.User, "create",
+				"work_entry(employee_id="+strconv.FormatInt(employeeID, 10)+
+					", date="+workDate+", start="+startTime+")",
+				"overlaps_next")
+			reRenderWithError("Новая запись пересекается по времени со следующей (" +
+				next.WorkDate + " " + next.StartTime + ")")
+			return
+		}
 	}
 	entry := WorkEntry{
 		EmployeeID:      employeeID,
