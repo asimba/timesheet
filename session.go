@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"log"
 	"net/http"
@@ -269,4 +270,38 @@ func cleanupExpiredSessions() int {
 		}
 	}
 	return n
+}
+
+func startUserDevicesJanitor(ctx context.Context, db *sql.DB, interval time.Duration) {
+	if interval <= 0 {
+		interval = 24 * time.Hour
+	}
+	go func() {
+		t := time.NewTicker(interval)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				n, err := cleanupExpiredUserDevices(db)
+				if err != nil {
+					log.Printf("janitor user_devices: ошибка очистки: %v", err)
+					continue
+				}
+				if n > 0 {
+					log.Printf("janitor user_devices: удалено %d просроченных записей", n)
+				}
+			}
+		}
+	}()
+}
+
+func cleanupExpiredUserDevices(db *sql.DB) (int64, error) {
+	cutoff := time.Now().UTC().Add(-deviceDBTTL).Format(time.RFC3339)
+	res, err := db.Exec(`DELETE FROM user_devices WHERE last_seen < ?`, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }

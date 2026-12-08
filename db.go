@@ -70,6 +70,8 @@ var (
 	errWorkEntryNotFound     = errors.New("запись табеля не найдена")
 )
 
+const deviceDBTTL = 30 * 24 * time.Hour
+
 func initDB(path string) (*sql.DB, error) {
 	dir := filepath.Dir(path)
 	if dir != "" && dir != "." {
@@ -144,6 +146,7 @@ func initDB(path string) (*sql.DB, error) {
 			last_seen   TEXT NOT NULL
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_user_devices_login ON user_devices(user_login)`,
+		`CREATE INDEX IF NOT EXISTS idx_user_devices_last_seen ON user_devices(last_seen)`,
 	}
 	for _, s := range stmts {
 		if _, err := db.Exec(s); err != nil {
@@ -969,7 +972,11 @@ func listProjectWorkMonths(db *sql.DB, projectID int64) ([]string, error) {
 
 func findUserDevice(db *sql.DB, deviceID string) (string, error) {
 	var login string
-	err := db.QueryRow(`SELECT user_login FROM user_devices WHERE device_id = ?`, deviceID).Scan(&login)
+	cutoff := time.Now().UTC().Add(-deviceDBTTL).Format(time.RFC3339)
+	err := db.QueryRow(`
+		SELECT user_login FROM user_devices
+		WHERE device_id = ? AND last_seen >= ?
+	`, deviceID, cutoff).Scan(&login)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -992,7 +999,7 @@ func rememberUserDevice(db *sql.DB, login, deviceID string) error {
 	_, err = db.Exec(`
 		INSERT INTO user_devices (user_login, device_id, created_at, last_seen)
 		VALUES (?, ?, ?, ?)
-		ON CONFLICT(device_id) DO UPDATE SET user_login = excluded.user_login, last_seen = excluded.last_seen
+		ON CONFLICT(device_id) DO UPDATE SET last_seen = excluded.last_seen
 	`, login, deviceID, now, now)
 	return err
 }

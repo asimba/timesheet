@@ -202,6 +202,7 @@ func main() {
 	defer stopBackground()
 	app.startBackupLoop(ctx)
 	startSessionJanitor(ctx, 5*time.Minute)
+        startUserDevicesJanitor(ctx, db, 24*time.Hour)
 	app.login.startCleanup(ctx.Done())
 	staticRoot, err := fs.Sub(webFS, "web/static")
 	if err != nil {

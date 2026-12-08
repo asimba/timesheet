@@ -13,13 +13,13 @@ type loginAttempt struct {
 }
 
 type loginRateLimiter struct {
-	mu       sync.Mutex
-	byIP     map[string]*loginAttempt
-	byLogin  map[string]*loginAttempt
-	maxPerIP int
+	mu          sync.Mutex
+	byIP        map[string]*loginAttempt
+	byLogin     map[string]*loginAttempt
+	maxPerIP    int
 	maxPerLogin int
-	window   time.Duration
-	blockFor time.Duration
+	window      time.Duration
+	blockFor    time.Duration
 }
 
 func newLoginRateLimiter() *loginRateLimiter {
@@ -31,6 +31,10 @@ func newLoginRateLimiter() *loginRateLimiter {
 		window:      15 * time.Minute,
 		blockFor:    15 * time.Minute,
 	}
+}
+
+func loginKey(ip, login string) string {
+	return ip + "\x00" + login
 }
 
 func (l *loginRateLimiter) check(key string, m map[string]*loginAttempt, max int) (blocked bool, retryAfter time.Duration) {
@@ -60,7 +64,7 @@ func (l *loginRateLimiter) Check(ip, login string) (blocked bool, retryAfter tim
 		return true, r
 	}
 	if login != "" {
-		if b, r := l.check(login, l.byLogin, l.maxPerLogin); b {
+		if b, r := l.check(loginKey(ip, login), l.byLogin, l.maxPerLogin); b {
 			return true, r
 		}
 	}
@@ -89,7 +93,7 @@ func (l *loginRateLimiter) RecordFailure(ip, login string) {
 	defer l.mu.Unlock()
 	l.record(ip, l.byIP)
 	if login != "" {
-		l.record(login, l.byLogin)
+		l.record(loginKey(ip, login), l.byLogin)
 	}
 }
 
@@ -98,7 +102,7 @@ func (l *loginRateLimiter) Reset(ip, login string) {
 	defer l.mu.Unlock()
 	delete(l.byIP, ip)
 	if login != "" {
-		delete(l.byLogin, login)
+		delete(l.byLogin, loginKey(ip, login))
 	}
 }
 
