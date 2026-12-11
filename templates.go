@@ -155,8 +155,9 @@ type ConfigPageData struct {
 	EditGroup      *Group
 	EditGroupError string
 
-	AddProjectName string
-	AddProjectCode string
+	AddProjectName    string
+	AddProjectCode    string
+	AddProjectKeyword string
 
 	EditProject      *Project
 	EditProjectError string

@@ -25,6 +25,7 @@ type Project struct {
 	ID               int64
 	Name             string
 	Code             string
+	Keyword          string
 	WorkEntriesCount int64
 }
 
@@ -114,9 +115,10 @@ func initDB(path string) (*sql.DB, error) {
 			name TEXT NOT NULL COLLATE NOCASE UNIQUE
 		)`,
 		`CREATE TABLE IF NOT EXISTS projects (
-			id   INTEGER PRIMARY KEY AUTOINCREMENT,
-			name TEXT NOT NULL,
-			code TEXT NOT NULL COLLATE NOCASE UNIQUE
+			id      INTEGER PRIMARY KEY AUTOINCREMENT,
+			name    TEXT NOT NULL,
+			code    TEXT NOT NULL COLLATE NOCASE UNIQUE,
+			keyword TEXT NOT NULL DEFAULT ''
 		)`,
 		`CREATE TABLE IF NOT EXISTS employees (
 			id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -154,7 +156,40 @@ func initDB(path string) (*sql.DB, error) {
 			return nil, err
 		}
 	}
+	if err := ensureProjectsKeywordColumn(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return db, nil
+}
+
+func ensureProjectsKeywordColumn(db *sql.DB) error {
+	rows, err := db.Query(`PRAGMA table_info(projects)`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	has := false
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			return err
+		}
+		if name == "keyword" {
+			has = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if has {
+		return nil
+	}
+	_, err = db.Exec(`ALTER TABLE projects ADD COLUMN keyword TEXT NOT NULL DEFAULT ''`)
+	return err
 }
 
 func listGroups(db *sql.DB, dir string) ([]Group, error) {
@@ -276,7 +311,7 @@ func listProjects(db *sql.DB, sortField, dir, searchQuery string) ([]Project, er
 		order = "DESC"
 	}
 	query := `
-		SELECT p.id, p.name, p.code, COALESCE(cnt.c, 0) AS work_entries_count
+		SELECT p.id, p.name, p.code, p.keyword, COALESCE(cnt.c, 0) AS work_entries_count
 		FROM projects p
 		LEFT JOIN (SELECT project_id, COUNT(*) AS c FROM work_entries GROUP BY project_id) cnt
 			ON cnt.project_id = p.id
@@ -290,7 +325,7 @@ func listProjects(db *sql.DB, sortField, dir, searchQuery string) ([]Project, er
 	var projects []Project
 	for rows.Next() {
 		var p Project
-		if err := rows.Scan(&p.ID, &p.Name, &p.Code, &p.WorkEntriesCount); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Code, &p.Keyword, &p.WorkEntriesCount); err != nil {
 			return nil, err
 		}
 		if searchLower != "" {
@@ -306,7 +341,8 @@ func listProjects(db *sql.DB, sortField, dir, searchQuery string) ([]Project, er
 
 func getProject(db *sql.DB, id int64) (*Project, error) {
 	var p Project
-	err := db.QueryRow(`SELECT id, name, code FROM projects WHERE id = ?`, id).Scan(&p.ID, &p.Name, &p.Code)
+	err := db.QueryRow(`SELECT id, name, code, keyword FROM projects WHERE id = ?`, id).
+		Scan(&p.ID, &p.Name, &p.Code, &p.Keyword)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errProjectNotFound
 	}
@@ -317,7 +353,8 @@ func getProject(db *sql.DB, id int64) (*Project, error) {
 }
 
 func addProject(db *sql.DB, p Project) (int64, error) {
-	res, err := db.Exec(`INSERT INTO projects (name, code) VALUES (?, ?)`, p.Name, p.Code)
+	res, err := db.Exec(`INSERT INTO projects (name, code, keyword) VALUES (?, ?, ?)`,
+		p.Name, p.Code, p.Keyword)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return 0, errDuplicateProjectCode
@@ -332,7 +369,8 @@ func addProject(db *sql.DB, p Project) (int64, error) {
 }
 
 func updateProject(db *sql.DB, p Project) error {
-	res, err := db.Exec(`UPDATE projects SET name = ?, code = ? WHERE id = ?`, p.Name, p.Code, p.ID)
+	res, err := db.Exec(`UPDATE projects SET name = ?, code = ?, keyword = ? WHERE id = ?`,
+		p.Name, p.Code, p.Keyword, p.ID)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return errDuplicateProjectCode

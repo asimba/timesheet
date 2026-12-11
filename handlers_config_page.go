@@ -32,7 +32,13 @@ func (a *App) configPageHandler(w http.ResponseWriter, r *http.Request) {
 	employeesPage := normalizeEmployeesPage(r.URL.Query().Get("employees_page"))
 	employeesGroupID := normalizeEmployeesGroupID(r.URL.Query().Get("employees_group_id"))
 	employeesSearch := normalizeEmployeesSearch(r.URL.Query().Get("employees_search"))
-	switch r.URL.Query().Get("partial") {
+	isAjax := strings.Contains(r.Header.Get("Accept"), "application/json") ||
+		r.Header.Get("X-Requested-With") == "XMLHttpRequest"
+	partial := r.URL.Query().Get("partial")
+	if !isAjax {
+		partial = ""
+	}
+	switch partial {
 	case "groups":
 		a.writeGroupsPartial(w, groupsDir, groupsPage)
 		return
@@ -175,6 +181,7 @@ func (a *App) writeProjectsPartial(w http.ResponseWriter, projectsSort, projects
 		ID               int64  `json:"id"`
 		Name             string `json:"name"`
 		Code             string `json:"code"`
+		Keyword          string `json:"keyword"`
 		WorkEntriesCount int64  `json:"work_entries_count"`
 	}
 	resp := struct {
@@ -199,6 +206,7 @@ func (a *App) writeProjectsPartial(w http.ResponseWriter, projectsSort, projects
 			ID:               p.ID,
 			Name:             p.Name,
 			Code:             p.Code,
+			Keyword:          p.Keyword,
 			WorkEntriesCount: p.WorkEntriesCount,
 		})
 	}

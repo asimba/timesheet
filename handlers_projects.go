@@ -24,6 +24,7 @@ func (a *App) addProjectHandler(w http.ResponseWriter, r *http.Request) {
 	employeesSearch := normalizeEmployeesSearch(r.URL.Query().Get("employees_search"))
 	name := strings.TrimSpace(r.FormValue("name"))
 	code := strings.TrimSpace(r.FormValue("code"))
+	keyword := strings.TrimSpace(r.FormValue("keyword"))
 	target := targetProject(0, name, code)
 	reRenderWithError := func(errMsg string) {
 		a.renderConfigPageWith(w, r, user,
@@ -36,6 +37,7 @@ func (a *App) addProjectHandler(w http.ResponseWriter, r *http.Request) {
 				d.ProjectError = errMsg
 				d.AddProjectName = name
 				d.AddProjectCode = code
+				d.AddProjectKeyword = keyword
 			})
 	}
 	if name == "" {
@@ -58,7 +60,12 @@ func (a *App) addProjectHandler(w http.ResponseWriter, r *http.Request) {
 		reRenderWithError("Кодовое обозначение слишком длинное (макс. 20 символов)")
 		return
 	}
-	id, err := addProject(a.db, Project{Name: name, Code: code})
+	if len([]rune(keyword)) > 100 {
+		a.auditFail(r, user, "create", target, "keyword_too_long")
+		reRenderWithError("Ключевое слово слишком длинное (макс. 100 символов)")
+		return
+	}
+	id, err := addProject(a.db, Project{Name: name, Code: code, Keyword: keyword})
 	switch {
 	case err == nil:
 		a.auditOK(r, user, "create", targetProject(id, name, code))
@@ -110,6 +117,7 @@ func (a *App) editProjectHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	name := strings.TrimSpace(r.FormValue("name"))
 	code := strings.TrimSpace(r.FormValue("code"))
+	keyword := strings.TrimSpace(r.FormValue("keyword"))
 	target := targetProject(id, name, code)
 	reRenderWithEdit := func(errMsg string) {
 		a.renderConfigPageWith(w, r, user,
@@ -119,7 +127,7 @@ func (a *App) editProjectHandler(w http.ResponseWriter, r *http.Request) {
 			employeesGroupID,
 			employeesSearch,
 			func(d *ConfigPageData) {
-				d.EditProject = &Project{ID: id, Name: name, Code: code}
+				d.EditProject = &Project{ID: id, Name: name, Code: code, Keyword: keyword}
 				d.EditProjectError = errMsg
 			})
 	}
@@ -143,7 +151,12 @@ func (a *App) editProjectHandler(w http.ResponseWriter, r *http.Request) {
 		reRenderWithEdit("Кодовое обозначение слишком длинное (макс. 20 символов)")
 		return
 	}
-	err = updateProject(a.db, Project{ID: id, Name: name, Code: code})
+	if len([]rune(keyword)) > 100 {
+		a.auditFail(r, user, "update", target, "keyword_too_long")
+		reRenderWithEdit("Ключевое слово слишком длинное (макс. 100 символов)")
+		return
+	}
+	err = updateProject(a.db, Project{ID: id, Name: name, Code: code, Keyword: keyword})
 	switch {
 	case err == nil:
 		a.auditOK(r, user, "update", target)

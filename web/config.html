@@ -305,7 +305,7 @@ title="Сортировка по коду">
 <tr>
 <td class="id-col">{{globalIndex $.ProjectsPage $i 10}}</td>
 <td class="project-name-col">{{$p.Name}}</td>
-<td>{{$p.Code}}</td>
+<td>{{$p.Code}}{{if $p.Keyword}} ({{$p.Keyword}}){{end}}</td>
 <td class="actions-col">
 <span class="project-count" title="Количество записей по объекту">({{$p.WorkEntriesCount}})</span>
 <button type="button" class="icon-btn" data-action="stats-project" data-id="{{$p.ID}}" data-name="{{$p.Name}}" title="Статистика по отделам" aria-label="Статистика по отделам">
@@ -318,6 +318,7 @@ data-action="edit-project"
 data-id="{{$p.ID}}"
 data-name="{{$p.Name}}"
 data-code="{{$p.Code}}"
+data-keyword="{{$p.Keyword}}"
 title="Изменить" aria-label="Изменить">
 <svg class="icon"><use href="/static/icons.svg#icon-edit"/></svg>
 </button>
@@ -402,6 +403,11 @@ value="{{.AddProjectName}}">
 <input type="text" id="projectCode" name="code" required maxlength="20" autocomplete="off"
 value="{{.AddProjectCode}}">
 </div>
+<div class="field">
+<label for="projectKeyword">Ключевое слово <span class="optional">(необязательно)</span></label>
+<input type="text" id="projectKeyword" name="keyword" maxlength="100" autocomplete="off"
+value="{{.AddProjectKeyword}}">
+</div>
 <div class="modal-error" id="projectModalError">{{.ProjectError}}</div>
 <div class="modal-actions">
 <button type="button" class="btn btn-secondary" data-close="project">Отмена</button>
@@ -423,6 +429,10 @@ value="{{.AddProjectCode}}">
 <div class="field">
 <label for="editProjectCode">Кодовое обозначение (шифр)</label>
 <input type="text" id="editProjectCode" name="code" required maxlength="20" autocomplete="off">
+</div>
+<div class="field">
+<label for="editProjectKeyword">Ключевое слово <span class="optional">(необязательно)</span></label>
+<input type="text" id="editProjectKeyword" name="keyword" maxlength="100" autocomplete="off">
 </div>
 <div class="modal-error" id="editProjectModalError">{{.EditProjectError}}</div>
 <div class="modal-actions">
@@ -1119,6 +1129,7 @@ btn.addEventListener('click', function () {
 document.getElementById('editProjectId').value = btn.dataset.id;
 document.getElementById('editProjectName').value = btn.dataset.name;
 document.getElementById('editProjectCode').value = btn.dataset.code;
+document.getElementById('editProjectKeyword').value = btn.dataset.keyword || '';
 editProjectModal.errorEl.textContent = '';
 editProjectModal.open();
 });
@@ -1195,6 +1206,7 @@ editGroupModal.open();
 document.getElementById('editProjectId').value = "{{.EditProject.ID}}";
 document.getElementById('editProjectName').value = "{{.EditProject.Name}}";
 document.getElementById('editProjectCode').value = "{{.EditProject.Code}}";
+document.getElementById('editProjectKeyword').value = "{{.EditProject.Keyword}}";
 activateTab('projects');
 editProjectModal.open();
 })();
@@ -1349,7 +1361,8 @@ const page = data.groups_page || 1;
 renderGroups(data.groups || [], page);
 renderGroupsHeader(data.groups_dir || 'asc');
 renderGroupsPagination(page, data.groups_total_pages || 0);
-const newParams = new URLSearchParams(window.location.search);
+const newParams = new URLSearchParams(params.toString());
+newParams.delete('partial');
 newParams.set('groups_page', String(page));
 history.pushState(null, '', '/config?' + newParams.toString());
 })
@@ -1374,7 +1387,9 @@ const page = data.groups_page || 1;
 renderGroups(data.groups || [], page);
 renderGroupsHeader(data.groups_dir || 'asc');
 renderGroupsPagination(page, data.groups_total_pages || 0);
-history.pushState(null, '', targetUrl.pathname + targetUrl.search);
+const newParams = new URLSearchParams(targetUrl.searchParams.toString());
+newParams.delete('partial');
+history.pushState(null, '', targetUrl.pathname + '?' + newParams.toString());
 })
 .catch(function (err) { console.error('AJAX-сортировка групп не удалась:', err); });
 });
@@ -1609,7 +1624,8 @@ const page = data.employees_page || 1;
 renderEmployees(data.employees || [], page);
 renderEmployeesHeader(data.employees_sort || 'login', data.employees_dir || 'asc');
 renderEmployeesPagination(page, data.employees_total_pages || 0);
-const newParams = new URLSearchParams(window.location.search);
+const newParams = new URLSearchParams(params.toString());
+newParams.delete('partial');
 newParams.set('employees_page', String(page));
 history.pushState(null, '', '/config?' + newParams.toString());
 })
@@ -1634,7 +1650,9 @@ const page = data.employees_page || 1;
 renderEmployees(data.employees || [], page);
 renderEmployeesHeader(data.employees_sort || 'login', data.employees_dir || 'asc');
 renderEmployeesPagination(page, data.employees_total_pages || 0);
-history.pushState(null, '', targetUrl.pathname + targetUrl.search);
+const newParams = new URLSearchParams(targetUrl.searchParams.toString());
+newParams.delete('partial');
+history.pushState(null, '', targetUrl.pathname + '?' + newParams.toString());
 })
 .catch(function (err) { console.error('AJAX-сортировка сотрудников не удалась:', err); });
 });
@@ -1675,7 +1693,8 @@ const page = data.employees_page || 1;
 renderEmployees(data.employees || [], page);
 renderEmployeesHeader(data.employees_sort || 'login', data.employees_dir || 'asc');
 renderEmployeesPagination(page, data.employees_total_pages || 0);
-const newParams = new URLSearchParams(window.location.search);
+const newParams = new URLSearchParams(params.toString());
+newParams.delete('partial');
 newParams.set('employees_search', query);
 newParams.set('employees_page', String(page));
 history.pushState(null, '', '/config?' + newParams.toString());
@@ -1701,7 +1720,7 @@ tdName.className = 'project-name-col';
 tdName.textContent = p.name;
 tr.appendChild(tdName);
 const tdCode = document.createElement('td');
-tdCode.textContent = p.code;
+tdCode.textContent = p.code + (p.keyword ? ' (' + p.keyword + ')' : '');
 tr.appendChild(tdCode);
 const tdActions = document.createElement('td');
 tdActions.className = 'actions-col';
@@ -1732,11 +1751,13 @@ editBtn.dataset.action = 'edit-project';
 editBtn.dataset.id = String(p.id);
 editBtn.dataset.name = p.name;
 editBtn.dataset.code = p.code;
+editBtn.dataset.keyword = p.keyword || '';
 editBtn.innerHTML = '<svg class="icon"><use href="/static/icons.svg#icon-edit"/></svg>';
 editBtn.addEventListener('click', function () {
 document.getElementById('editProjectId').value = editBtn.dataset.id;
 document.getElementById('editProjectName').value = editBtn.dataset.name;
 document.getElementById('editProjectCode').value = editBtn.dataset.code;
+document.getElementById('editProjectKeyword').value = editBtn.dataset.keyword || '';
 editProjectModal.errorEl.textContent = '';
 editProjectModal.open();
 });
@@ -1828,7 +1849,8 @@ const page = data.projects_page || 1;
 renderProjects(data.projects || [], page);
 renderProjectsHeader(data.projects_sort || 'name', data.projects_dir || 'asc');
 renderProjectsPagination(page, data.projects_total_pages || 0);
-const newParams = new URLSearchParams(window.location.search);
+const newParams = new URLSearchParams(params.toString());
+newParams.delete('partial');
 newParams.set('projects_page', String(page));
 history.pushState(null, '', '/config?' + newParams.toString());
 })
@@ -1853,7 +1875,9 @@ const page = data.projects_page || 1;
 renderProjects(data.projects || [], page);
 renderProjectsHeader(data.projects_sort || 'name', data.projects_dir || 'asc');
 renderProjectsPagination(page, data.projects_total_pages || 0);
-history.pushState(null, '', targetUrl.pathname + targetUrl.search);
+const newParams = new URLSearchParams(targetUrl.searchParams.toString());
+newParams.delete('partial');
+history.pushState(null, '', targetUrl.pathname + '?' + newParams.toString());
 })
 .catch(function (err) { console.error('AJAX-сортировка проектов не удалась:', err); });
 });
@@ -1894,7 +1918,8 @@ const page = data.projects_page || 1;
 renderProjects(data.projects || [], page);
 renderProjectsHeader(data.projects_sort || 'name', data.projects_dir || 'asc');
 renderProjectsPagination(page, data.projects_total_pages || 0);
-const newParams = new URLSearchParams(window.location.search);
+const newParams = new URLSearchParams(params.toString());
+newParams.delete('partial');
 newParams.set('projects_search', query);
 newParams.set('projects_page', String(page));
 history.pushState(null, '', '/config?' + newParams.toString());

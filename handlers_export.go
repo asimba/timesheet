@@ -91,6 +91,16 @@ func (a *App) exportTimesheetsHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return
 	}
+	projects, err := listProjects(a.db, "name", "asc", "")
+	if err != nil {
+		log.Printf("экспорт: ошибка чтения проектов: %v", err)
+		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+		return
+	}
+	projectKeywords := make(map[int64]string, len(projects))
+	for _, p := range projects {
+		projectKeywords[p.ID] = p.Keyword
+	}
 	worksMonth := normalizeWorksMonth(r.URL.Query().Get("works_month"))
 	scope := strings.TrimSpace(r.URL.Query().Get("scope"))
 	if scope != "all" {
@@ -120,7 +130,7 @@ func (a *App) exportTimesheetsHandler(w http.ResponseWriter, r *http.Request) {
 			}
 			all = append(all, sheetData{month: m, entries: es})
 		}
-		xlsxBytes, err = buildTimesheetXLSXAll(emp, all)
+		xlsxBytes, err = buildTimesheetXLSXAll(emp, all, projectKeywords)
 		if err != nil {
 			log.Printf("экспорт: ошибка сборки xlsx (все месяцы): %v", err)
 			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
@@ -134,7 +144,7 @@ func (a *App) exportTimesheetsHandler(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 			return
 		}
-		xlsxBytes, err = buildTimesheetXLSX(emp, worksMonth, entries)
+		xlsxBytes, err = buildTimesheetXLSX(emp, worksMonth, entries, projectKeywords)
 		if err != nil {
 			log.Printf("экспорт: ошибка сборки xlsx: %v", err)
 			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
@@ -393,10 +403,10 @@ func (a *App) projectStatsExportHandler(w http.ResponseWriter, r *http.Request) 
 	a.auditOK(r, s.User, "export_project_stats", targetProject(project.ID, project.Name, project.Code)+" scope="+scope)
 }
 
-func buildTimesheetXLSX(emp *Employee, worksMonth string, entries []WorkEntry) ([]byte, error) {
+func buildTimesheetXLSX(emp *Employee, worksMonth string, entries []WorkEntry, projectKeywords map[int64]string) ([]byte, error) {
 	return buildTimesheetXLSXSheets(emp, []sheetData{
 		{month: worksMonth, entries: entries},
-	})
+	}, projectKeywords)
 }
 
 type sheetData struct {
@@ -414,11 +424,11 @@ type employeeSheetData struct {
 	entries []WorkEntry
 }
 
-func buildTimesheetXLSXAll(emp *Employee, sheets []sheetData) ([]byte, error) {
-	return buildTimesheetXLSXSheets(emp, sheets)
+func buildTimesheetXLSXAll(emp *Employee, sheets []sheetData, projectKeywords map[int64]string) ([]byte, error) {
+	return buildTimesheetXLSXSheets(emp, sheets, projectKeywords)
 }
 
-func buildTimesheetXLSXSheets(emp *Employee, sheets []sheetData) ([]byte, error) {
+func buildTimesheetXLSXSheets(emp *Employee, sheets []sheetData, projectKeywords map[int64]string) ([]byte, error) {
 	if len(sheets) == 0 {
 		sheets = []sheetData{{month: "", entries: nil}}
 	}
@@ -456,7 +466,7 @@ func buildTimesheetXLSXSheets(emp *Employee, sheets []sheetData) ([]byte, error)
 			body []byte
 		}{
 			fmt.Sprintf("xl/worksheets/sheet%d.xml", i+1),
-			[]byte(buildSheetXML(emp, sh.month, sh.entries)),
+			[]byte(buildSheetXML(emp, sh.month, sh.entries, projectKeywords)),
 		})
 	}
 	for _, f := range files {
@@ -743,10 +753,19 @@ func buildWorkbookRelsXMLMulti(sheetCount int) string {
 	return b.String()
 }
 
-func buildSheetXML(emp *Employee, worksMonth string, entries []WorkEntry) string {
+func buildSheetXML(emp *Employee, worksMonth string, entries []WorkEntry, projectKeywords map[int64]string) string {
+	projectLabel := func(e WorkEntry) string {
+		code := e.ProjectCode
+		kw := projectKeywords[e.ProjectID]
+		if kw != "" {
+			return code + " (" + kw + ")"
+		}
+		return code
+	}
 	maxB := len([]rune("Дата"))
 	maxC := len([]rune("Начало"))
 	maxD := len([]rune("Окончание"))
+	maxF := len([]rune("Объект/проект"))
 	for _, e := range entries {
 		if n := len([]rune(e.WorkDate)); n > maxB {
 			maxB = n
@@ -757,6 +776,9 @@ func buildSheetXML(emp *Employee, worksMonth string, entries []WorkEntry) string
 		end := endTimeStr(e.StartTime, e.DurationMinutes)
 		if n := len([]rune(end)); n > maxD {
 			maxD = n
+		}
+		if n := len([]rune(projectLabel(e))); n > maxF {
+			maxF = n
 		}
 	}
 	var b strings.Builder
@@ -769,7 +791,7 @@ func buildSheetXML(emp *Employee, worksMonth string, entries []WorkEntry) string
 	fmt.Fprintf(&b, `<col min="4" max="4" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxD))
 	fmt.Fprintf(&b, `<col min="5" max="5" width="%.2f" customWidth="1"/>`,
 		colWidthFromMaxLen(len([]rune("Длительность"))))
-	b.WriteString(`<col min="6" max="6" width="28" customWidth="0" bestFit="1"/>`)
+	fmt.Fprintf(&b, `<col min="6" max="6" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxF))
 	b.WriteString(`<col min="7" max="7" width="40" customWidth="1"/>`)
 	b.WriteString(`</cols>`)
 	b.WriteString(`<sheetData>`)
@@ -821,7 +843,7 @@ func buildSheetXML(emp *Employee, worksMonth string, entries []WorkEntry) string
 			{v: start},
 			{v: end},
 			{style: 10, hasStyle: true, numeric: &durValue},
-			{v: e.ProjectCode, style: 8, hasStyle: true},
+			{v: projectLabel(e), style: 8, hasStyle: true},
 			{v: e.Comment, style: 8, hasStyle: true},
 		}
 		writeRow(&b, rowNum, cells, 2, true)
@@ -1917,12 +1939,12 @@ func (a *App) exportProjectsCSVHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	cw := csv.NewWriter(w)
 	cw.Comma = ';'
-	if err := cw.Write([]string{"Наименование", "Кодовое обозначение (шифр)"}); err != nil {
+	if err := cw.Write([]string{"Наименование", "Кодовое обозначение (шифр)", "Ключевое слово"}); err != nil {
 		log.Printf("экспорт проектов (csv): ошибка заголовка: %v", err)
 		return
 	}
 	for _, p := range projects {
-		if err := cw.Write([]string{p.Name, p.Code}); err != nil {
+		if err := cw.Write([]string{p.Name, p.Code, p.Keyword}); err != nil {
 			log.Printf("экспорт проектов (csv): ошибка строки: %v", err)
 			return
 		}
@@ -2009,12 +2031,16 @@ func buildProjectsWorkbookXML() string {
 func buildProjectsSheetXML(projects []Project) string {
 	maxName := len([]rune("Наименование"))
 	maxCode := len([]rune("Кодовое обозначение (шифр)"))
+	maxKeyword := len([]rune("Ключевое слово"))
 	for _, p := range projects {
 		if n := len([]rune(p.Name)); n > maxName {
 			maxName = n
 		}
 		if n := len([]rune(p.Code)); n > maxCode {
 			maxCode = n
+		}
+		if n := len([]rune(p.Keyword)); n > maxKeyword {
+			maxKeyword = n
 		}
 	}
 	if maxName > 100 {
@@ -2023,6 +2049,9 @@ func buildProjectsSheetXML(projects []Project) string {
 	if maxCode > 40 {
 		maxCode = 40
 	}
+	if maxKeyword > 100 {
+		maxKeyword = 100
+	}
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
 	b.WriteString(`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`)
@@ -2030,12 +2059,14 @@ func buildProjectsSheetXML(projects []Project) string {
 	b.WriteString(`<col min="1" max="1" width="8" customWidth="1"/>`)
 	fmt.Fprintf(&b, `<col min="2" max="2" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxName))
 	fmt.Fprintf(&b, `<col min="3" max="3" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxCode))
+	fmt.Fprintf(&b, `<col min="4" max="4" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxKeyword))
 	b.WriteString(`</cols>`)
 	b.WriteString(`<sheetData>`)
 	headerCells := []cell{
 		{v: "№", style: 3, hasStyle: true},
 		{v: "Наименование", style: 9, hasStyle: true},
 		{v: "Кодовое обозначение (шифр)", style: 9, hasStyle: true},
+		{v: "Ключевое слово", style: 9, hasStyle: true},
 	}
 	writeRow(&b, 1, headerCells, 3, true)
 	rowNum := 2
@@ -2044,6 +2075,7 @@ func buildProjectsSheetXML(projects []Project) string {
 			{v: strconv.Itoa(idx + 1), style: 11, hasStyle: true},
 			{v: p.Name, style: 8, hasStyle: true},
 			{v: p.Code, style: 8, hasStyle: true},
+			{v: p.Keyword, style: 8, hasStyle: true},
 		}
 		writeRow(&b, rowNum, cells, 8, true)
 		rowNum++
