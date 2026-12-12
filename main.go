@@ -191,9 +191,6 @@ func main() {
 	if err := migrateStartTimes(db); err != nil {
 		log.Printf("миграция start_time: ошибка: %v", err)
 	}
-	if err := ensureProjectsKeywordColumn(db); err != nil {
-	    log.Fatalf("миграция projects.keyword: %v", err)
-	}
 	app := &App{cfg: cfg, db: db}
 	tmpl, err := buildTemplates(app)
 	if err != nil {
@@ -204,6 +201,7 @@ func main() {
 	ctx, stopBackground := context.WithCancel(context.Background())
 	defer stopBackground()
 	app.startBackupLoop(ctx)
+	app.startMaintenanceLoop(ctx)
 	startSessionJanitor(ctx, 5*time.Minute)
 	startUserDevicesJanitor(ctx, db, 24*time.Hour)
 	app.login.startCleanup(ctx.Done())

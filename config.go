@@ -14,6 +14,13 @@ type AdminAccount struct {
 	Password string `json:"password"`
 }
 
+type MaintenanceConfig struct {
+	Enabled         bool `json:"enabled"`
+	IntervalMinutes int  `json:"interval_minutes"`
+	VacuumEnabled   bool `json:"vacuum_enabled"`
+	VacuumHours     int  `json:"vacuum_hours"`
+}
+
 type Config struct {
 	ListenAddr string `json:"listen_addr"`
 	ListenPort int    `json:"listen_port"`
@@ -29,12 +36,14 @@ type Config struct {
 	SessionTTLMinutes   int  `json:"session_ttl_minutes,omitempty"`
 	SessionBindIP       bool `json:"session_bind_ip,omitempty"`
 
-	TrustedProxies []string `json:"trusted_proxies,omitempty"`
+	TrustedProxies []string     `json:"trusted_proxies,omitempty"`
 	TrustedNets    []*net.IPNet `json:"-"`
 
 	BackupDir             string `json:"backup_dir,omitempty"`
 	BackupIntervalMinutes int    `json:"backup_interval_minutes,omitempty"`
 	BackupKeep            int    `json:"backup_keep,omitempty"`
+
+	Maintenance MaintenanceConfig `json:"maintenance"`
 
 	LockFile string `json:"lock_file,omitempty"`
 }
@@ -110,6 +119,12 @@ func loadConfig(path string) (*Config, error) {
 	}
 	if cfg.BackupKeep <= 0 {
 		cfg.BackupKeep = 7
+	}
+	if cfg.Maintenance.IntervalMinutes <= 0 {
+		cfg.Maintenance.IntervalMinutes = 360
+	}
+	if cfg.Maintenance.VacuumHours <= 0 {
+		cfg.Maintenance.VacuumHours = 168
 	}
 	if cfg.LockFile == "" {
 		cfg.LockFile = cfg.DBPath + ".lock"
