@@ -218,7 +218,7 @@ func (a *App) groupStatsExportHandler(w http.ResponseWriter, r *http.Request) {
 	} else {
 		targetMonths = []string{worksMonth}
 	}
-	sheets := make([]groupSheetData, 0, len(targetMonths))
+	sheets := make([]sheetData, 0, len(targetMonths))
 	if scope == "all" {
 		allEntries, err := listWorkEntriesByGroup(a.db, id)
 		if err != nil {
@@ -234,7 +234,7 @@ func (a *App) groupStatsExportHandler(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		for _, m := range targetMonths {
-			sheets = append(sheets, groupSheetData{month: m, entries: byMonth[m]})
+			sheets = append(sheets, sheetData{month: m, entries: byMonth[m]})
 		}
 	} else {
 		entries, err := listWorkEntriesByGroupAndMonth(a.db, id, worksMonth)
@@ -243,7 +243,7 @@ func (a *App) groupStatsExportHandler(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 			return
 		}
-		sheets = append(sheets, groupSheetData{month: worksMonth, entries: entries})
+		sheets = append(sheets, sheetData{month: worksMonth, entries: entries})
 	}
 	xlsxBytes, err := buildGroupStatsXLSX(group, sheets)
 	if err != nil {
@@ -310,7 +310,7 @@ func (a *App) employeeStatsExportHandler(w http.ResponseWriter, r *http.Request)
 	} else {
 		targetMonths = []string{worksMonth}
 	}
-	sheets := make([]employeeSheetData, 0, len(targetMonths))
+	sheets := make([]sheetData, 0, len(targetMonths))
 	for _, m := range targetMonths {
 		entries, err := listWorkEntriesByGroupAndMonth(a.db, id, m)
 		if err != nil {
@@ -318,7 +318,7 @@ func (a *App) employeeStatsExportHandler(w http.ResponseWriter, r *http.Request)
 			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 			return
 		}
-		sheets = append(sheets, employeeSheetData{month: m, entries: entries})
+		sheets = append(sheets, sheetData{month: m, entries: entries})
 	}
 	xlsxBytes, err := buildEmployeeStatsXLSX(group.Name, sheets)
 	if err != nil {
@@ -385,7 +385,7 @@ func (a *App) projectStatsExportHandler(w http.ResponseWriter, r *http.Request) 
 	} else {
 		targetMonths = []string{worksMonth}
 	}
-	sheets := make([]groupSheetData, 0, len(targetMonths))
+	sheets := make([]sheetData, 0, len(targetMonths))
 	if scope == "all" {
 		allEntries, err := listWorkEntriesByProject(a.db, id)
 		if err != nil {
@@ -401,7 +401,7 @@ func (a *App) projectStatsExportHandler(w http.ResponseWriter, r *http.Request) 
 			}
 		}
 		for _, m := range targetMonths {
-			sheets = append(sheets, groupSheetData{month: m, entries: byMonth[m]})
+			sheets = append(sheets, sheetData{month: m, entries: byMonth[m]})
 		}
 	} else {
 		entries, err := listWorkEntriesByProjectAndMonth(a.db, id, worksMonth)
@@ -410,7 +410,7 @@ func (a *App) projectStatsExportHandler(w http.ResponseWriter, r *http.Request) 
 			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 			return
 		}
-		sheets = append(sheets, groupSheetData{month: worksMonth, entries: entries})
+		sheets = append(sheets, sheetData{month: worksMonth, entries: entries})
 	}
 	xlsxBytes, err := buildProjectStatsXLSX(project, sheets)
 	if err != nil {
@@ -434,6 +434,48 @@ func (a *App) projectStatsExportHandler(w http.ResponseWriter, r *http.Request) 
 	a.auditOK(r, s.User, "export_project_stats", targetProject(project.ID, project.Name, project.Code)+" scope="+scope)
 }
 
+func packageXLSX(
+	sheets []sheetData,
+	buildWorkbook func([]sheetData) string,
+	buildSheet func(month string, entries []WorkEntry) string,
+) ([]byte, error) {
+	if len(sheets) == 0 {
+		sheets = []sheetData{{month: "", entries: nil}}
+	}
+	buf := new(bytes.Buffer)
+	zw := zip.NewWriter(buf)
+	files := make([]struct {
+		name string
+		body []byte
+	}, 0, 5+len(sheets))
+	files = append(files,
+		struct{ name string; body []byte }{"[Content_Types].xml", []byte(buildContentTypesXML(len(sheets)))},
+		struct{ name string; body []byte }{"_rels/.rels", []byte(rootRelsXML)},
+		struct{ name string; body []byte }{"xl/workbook.xml", []byte(buildWorkbook(sheets))},
+		struct{ name string; body []byte }{"xl/_rels/workbook.xml.rels", []byte(buildWorkbookRelsXMLMulti(len(sheets)))},
+		struct{ name string; body []byte }{"xl/styles.xml", []byte(stylesXML)},
+	)
+	for i, sh := range sheets {
+		files = append(files, struct{ name string; body []byte }{
+			fmt.Sprintf("xl/worksheets/sheet%d.xml", i+1),
+			[]byte(buildSheet(sh.month, sh.entries)),
+		})
+	}
+	for _, f := range files {
+		fw, err := zw.Create(f.name)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := fw.Write(f.body); err != nil {
+			return nil, err
+		}
+	}
+	if err := zw.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
 func buildTimesheetXLSX(emp *Employee, worksMonth string, entries []WorkEntry, projectKeywords map[int64]string) ([]byte, error) {
 	return buildTimesheetXLSXSheets(emp, []sheetData{
 		{month: worksMonth, entries: entries},
@@ -445,224 +487,44 @@ type sheetData struct {
 	entries []WorkEntry
 }
 
-type groupSheetData struct {
-	month   string
-	entries []WorkEntry
-}
-
-type employeeSheetData struct {
-	month   string
-	entries []WorkEntry
-}
-
 func buildTimesheetXLSXAll(emp *Employee, sheets []sheetData, projectKeywords map[int64]string) ([]byte, error) {
 	return buildTimesheetXLSXSheets(emp, sheets, projectKeywords)
 }
 
 func buildTimesheetXLSXSheets(emp *Employee, sheets []sheetData, projectKeywords map[int64]string) ([]byte, error) {
-	if len(sheets) == 0 {
-		sheets = []sheetData{{month: "", entries: nil}}
-	}
-	buf := new(bytes.Buffer)
-	zw := zip.NewWriter(buf)
-	files := make([]struct {
-		name string
-		body []byte
-	}, 0, 4+2*len(sheets))
-	files = append(files,
-		struct {
-			name string
-			body []byte
-		}{"[Content_Types].xml", []byte(buildContentTypesXML(len(sheets)))},
-		struct {
-			name string
-			body []byte
-		}{"_rels/.rels", []byte(rootRelsXML)},
-		struct {
-			name string
-			body []byte
-		}{"xl/workbook.xml", []byte(buildWorkbookXMLMulti(sheets))},
-		struct {
-			name string
-			body []byte
-		}{"xl/_rels/workbook.xml.rels", []byte(buildWorkbookRelsXMLMulti(len(sheets)))},
-		struct {
-			name string
-			body []byte
-		}{"xl/styles.xml", []byte(stylesXML)},
+	return packageXLSX(sheets,
+		buildWorkbookXMLMulti,
+		func(month string, entries []WorkEntry) string {
+			return buildSheetXML(emp, month, entries, projectKeywords)
+		},
 	)
-	for i, sh := range sheets {
-		files = append(files, struct {
-			name string
-			body []byte
-		}{
-			fmt.Sprintf("xl/worksheets/sheet%d.xml", i+1),
-			[]byte(buildSheetXML(emp, sh.month, sh.entries, projectKeywords)),
-		})
-	}
-	for _, f := range files {
-		fw, err := zw.Create(f.name)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := fw.Write(f.body); err != nil {
-			return nil, err
-		}
-	}
-	if err := zw.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
 }
 
-func buildGroupStatsXLSX(group *Group, sheets []groupSheetData) ([]byte, error) {
-	if len(sheets) == 0 {
-		sheets = []groupSheetData{{month: "", entries: nil}}
-	}
-	buf := new(bytes.Buffer)
-	zw := zip.NewWriter(buf)
-	files := make([]struct {
-		name string
-		body []byte
-	}, 0, 4+2*len(sheets))
-	files = append(files,
-		struct {
-			name string
-			body []byte
-		}{"[Content_Types].xml", []byte(buildContentTypesXML(len(sheets)))},
-		struct {
-			name string
-			body []byte
-		}{"_rels/.rels", []byte(rootRelsXML)},
-		struct {
-			name string
-			body []byte
-		}{"xl/workbook.xml", []byte(buildGroupWorkbookXML(sheets))},
-		struct {
-			name string
-			body []byte
-		}{"xl/_rels/workbook.xml.rels", []byte(buildWorkbookRelsXMLMulti(len(sheets)))},
-		struct {
-			name string
-			body []byte
-		}{"xl/styles.xml", []byte(stylesXML)},
+func buildGroupStatsXLSX(group *Group, sheets []sheetData) ([]byte, error) {
+	return packageXLSX(sheets,
+		buildWorkbookXMLMulti,
+		func(month string, entries []WorkEntry) string {
+			return buildGroupStatsSheetXML(group, month, entries)
+		},
 	)
-	for i, sh := range sheets {
-		files = append(files, struct {
-			name string
-			body []byte
-		}{
-			fmt.Sprintf("xl/worksheets/sheet%d.xml", i+1),
-			[]byte(buildGroupStatsSheetXML(group, sh.month, sh.entries)),
-		})
-	}
-	for _, f := range files {
-		fw, err := zw.Create(f.name)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := fw.Write(f.body); err != nil {
-			return nil, err
-		}
-	}
-	if err := zw.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
 }
 
-func buildEmployeeStatsXLSX(groupName string, sheets []employeeSheetData) ([]byte, error) {
-	if len(sheets) == 0 {
-		sheets = []employeeSheetData{{month: "", entries: nil}}
-	}
-	buf := new(bytes.Buffer)
-	zw := zip.NewWriter(buf)
-	files := make([]struct {
-		name string
-		body []byte
-	}, 0, 4+2*len(sheets))
-	files = append(files,
-		struct {
-			name string
-			body []byte
-		}{"[Content_Types].xml", []byte(buildContentTypesXML(len(sheets)))},
-		struct {
-			name string
-			body []byte
-		}{"_rels/.rels", []byte(rootRelsXML)},
-		struct {
-			name string
-			body []byte
-		}{"xl/workbook.xml", []byte(buildEmployeeWorkbookXML(sheets))},
-		struct {
-			name string
-			body []byte
-		}{"xl/_rels/workbook.xml.rels", []byte(buildWorkbookRelsXMLMulti(len(sheets)))},
-		struct {
-			name string
-			body []byte
-		}{"xl/styles.xml", []byte(stylesXML)},
+func buildEmployeeStatsXLSX(groupName string, sheets []sheetData) ([]byte, error) {
+	return packageXLSX(sheets,
+		buildWorkbookXMLMulti,
+		func(month string, entries []WorkEntry) string {
+			return buildEmployeeStatsSheetXML(groupName, month, entries)
+		},
 	)
-	for i, sh := range sheets {
-		files = append(files, struct {
-			name string
-			body []byte
-		}{
-			fmt.Sprintf("xl/worksheets/sheet%d.xml", i+1),
-			[]byte(buildEmployeeStatsSheetXML(groupName, sh.month, sh.entries)),
-		})
-	}
-	for _, f := range files {
-		fw, err := zw.Create(f.name)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := fw.Write(f.body); err != nil {
-			return nil, err
-		}
-	}
-	if err := zw.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
 }
 
-func buildProjectStatsXLSX(project *Project, sheets []groupSheetData) ([]byte, error) {
-	if len(sheets) == 0 {
-		sheets = []groupSheetData{{month: "", entries: nil}}
-	}
-	buf := new(bytes.Buffer)
-	zw := zip.NewWriter(buf)
-	files := make([]struct {
-		name string
-		body []byte
-	}, 0, 5+len(sheets))
-	files = append(files,
-		struct{ name string; body []byte }{"[Content_Types].xml", []byte(buildContentTypesXML(len(sheets)))},
-		struct{ name string; body []byte }{"_rels/.rels", []byte(rootRelsXML)},
-		struct{ name string; body []byte }{"xl/workbook.xml", []byte(buildProjectWorkbookXML(sheets))},
-		struct{ name string; body []byte }{"xl/_rels/workbook.xml.rels", []byte(buildWorkbookRelsXMLMulti(len(sheets)))},
-		struct{ name string; body []byte }{"xl/styles.xml", []byte(stylesXML)},
+func buildProjectStatsXLSX(project *Project, sheets []sheetData) ([]byte, error) {
+	return packageXLSX(sheets,
+		buildWorkbookXMLMulti,
+		func(month string, entries []WorkEntry) string {
+			return buildProjectStatsSheetXML(project, month, entries)
+		},
 	)
-	for i, sh := range sheets {
-		files = append(files, struct{ name string; body []byte }{
-			fmt.Sprintf("xl/worksheets/sheet%d.xml", i+1),
-			[]byte(buildProjectStatsSheetXML(project, sh.month, sh.entries)),
-		})
-	}
-	for _, f := range files {
-		fw, err := zw.Create(f.name)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := fw.Write(f.body); err != nil {
-			return nil, err
-		}
-	}
-	if err := zw.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
 }
 
 func colWidthFromMaxLen(maxLen int) float64 {
@@ -689,69 +551,6 @@ func buildContentTypesXML(sheetCount int) string {
 }
 
 func buildWorkbookXMLMulti(sheets []sheetData) string {
-	var b strings.Builder
-	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
-	b.WriteString(`<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" `)
-	b.WriteString(`xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>`)
-	for i, sh := range sheets {
-		name := monthLabel(sh.month)
-		if name == "" {
-			name = fmt.Sprintf("Лист%d", i+1)
-		}
-		r := []rune(name)
-		if len(r) > 31 {
-			name = string(r[:31])
-		}
-		fmt.Fprintf(&b, `<sheet name="%s" sheetId="%d" r:id="rId%d"/>`,
-			xmlEscape(name), i+1, i+1)
-	}
-	b.WriteString(`</sheets></workbook>`)
-	return b.String()
-}
-
-func buildGroupWorkbookXML(sheets []groupSheetData) string {
-	var b strings.Builder
-	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
-	b.WriteString(`<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" `)
-	b.WriteString(`xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>`)
-	for i, sh := range sheets {
-		name := monthLabel(sh.month)
-		if name == "" {
-			name = fmt.Sprintf("Лист%d", i+1)
-		}
-		r := []rune(name)
-		if len(r) > 31 {
-			name = string(r[:31])
-		}
-		fmt.Fprintf(&b, `<sheet name="%s" sheetId="%d" r:id="rId%d"/>`,
-			xmlEscape(name), i+1, i+1)
-	}
-	b.WriteString(`</sheets></workbook>`)
-	return b.String()
-}
-
-func buildEmployeeWorkbookXML(sheets []employeeSheetData) string {
-	var b strings.Builder
-	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
-	b.WriteString(`<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" `)
-	b.WriteString(`xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>`)
-	for i, sh := range sheets {
-		name := monthLabel(sh.month)
-		if name == "" {
-			name = fmt.Sprintf("Лист%d", i+1)
-		}
-		r := []rune(name)
-		if len(r) > 31 {
-			name = string(r[:31])
-		}
-		fmt.Fprintf(&b, `<sheet name="%s" sheetId="%d" r:id="rId%d"/>`,
-			xmlEscape(name), i+1, i+1)
-	}
-	b.WriteString(`</sheets></workbook>`)
-	return b.String()
-}
-
-func buildProjectWorkbookXML(sheets []groupSheetData) string {
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
 	b.WriteString(`<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" `)
@@ -1434,7 +1233,7 @@ func (a *App) individualEmployeeStatsExportHandler(w http.ResponseWriter, r *htt
 	} else {
 		targetMonths = []string{worksMonth}
 	}
-	sheets := make([]employeeSheetData, 0, len(targetMonths))
+	sheets := make([]sheetData, 0, len(targetMonths))
 	for _, m := range targetMonths {
 		entries, err := listWorkEntriesByEmployeeAndMonth(a.db, id, m)
 		if err != nil {
@@ -1442,7 +1241,7 @@ func (a *App) individualEmployeeStatsExportHandler(w http.ResponseWriter, r *htt
 			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 			return
 		}
-		sheets = append(sheets, employeeSheetData{month: m, entries: entries})
+		sheets = append(sheets, sheetData{month: m, entries: entries})
 	}
 	fullName := formatFullName(emp.LastName, emp.FirstName, emp.MiddleName)
 	xlsxBytes, err := buildIndividualEmployeeStatsXLSX(emp.GroupName, fullName, sheets)
@@ -1463,42 +1262,13 @@ func (a *App) individualEmployeeStatsExportHandler(w http.ResponseWriter, r *htt
 	a.auditOK(r, s.User, "export_individual_employee_stats", targetEmployee(emp.ID, emp.Login)+" scope="+scope)
 }
 
-func buildIndividualEmployeeStatsXLSX(groupName, empName string, sheets []employeeSheetData) ([]byte, error) {
-	if len(sheets) == 0 {
-		sheets = []employeeSheetData{{month: "", entries: nil}}
-	}
-	buf := new(bytes.Buffer)
-	zw := zip.NewWriter(buf)
-	files := make([]struct {
-		name string
-		body []byte
-	}, 0, 4+2*len(sheets))
-	files = append(files,
-		struct{ name string; body []byte }{"[Content_Types].xml", []byte(buildContentTypesXML(len(sheets)))},
-		struct{ name string; body []byte }{"_rels/.rels", []byte(rootRelsXML)},
-		struct{ name string; body []byte }{"xl/workbook.xml", []byte(buildEmployeeWorkbookXML(sheets))},
-		struct{ name string; body []byte }{"xl/_rels/workbook.xml.rels", []byte(buildWorkbookRelsXMLMulti(len(sheets)))},
-		struct{ name string; body []byte }{"xl/styles.xml", []byte(stylesXML)},
+func buildIndividualEmployeeStatsXLSX(groupName, empName string, sheets []sheetData) ([]byte, error) {
+	return packageXLSX(sheets,
+		buildWorkbookXMLMulti,
+		func(month string, entries []WorkEntry) string {
+			return buildIndividualEmployeeStatsSheetXML(groupName, empName, month, entries)
+		},
 	)
-	for i, sh := range sheets {
-		files = append(files, struct{ name string; body []byte }{
-			fmt.Sprintf("xl/worksheets/sheet%d.xml", i+1),
-			[]byte(buildIndividualEmployeeStatsSheetXML(groupName, empName, sh.month, sh.entries)),
-		})
-	}
-	for _, f := range files {
-		fw, err := zw.Create(f.name)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := fw.Write(f.body); err != nil {
-			return nil, err
-		}
-	}
-	if err := zw.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
 }
 
 func buildIndividualEmployeeStatsSheetXML(groupName, empName, worksMonth string, entries []WorkEntry) string {
