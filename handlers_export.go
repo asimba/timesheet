@@ -36,6 +36,17 @@ func sanitizeFilename(s string) string {
 	return cleaned
 }
 
+func sanitizeCSVCell(s string) string {
+	if s == "" {
+		return s
+	}
+	switch s[0] {
+	case '=', '+', '-', '@', '\t', '\r':
+		return "'" + s
+	}
+	return s
+}
+
 func setAttachmentHeaders(w http.ResponseWriter, filename string, contentLength int, contentType string) {
 	safe := sanitizeFilename(filename)
 	ascii := make([]byte, 0, len(safe))
@@ -1605,7 +1616,12 @@ func (a *App) exportEmployeesCSVHandler(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	for _, e := range employees {
-		if err := cw.Write([]string{e.LastName, e.FirstName, e.MiddleName, e.GroupName}); err != nil {
+		if err := cw.Write([]string{
+			sanitizeCSVCell(e.LastName),
+			sanitizeCSVCell(e.FirstName),
+			sanitizeCSVCell(e.MiddleName),
+			sanitizeCSVCell(e.GroupName),
+		}); err != nil {
 			log.Printf("экспорт сотрудников (csv): ошибка строки: %v", err)
 			return
 		}
@@ -1787,7 +1803,10 @@ func (a *App) exportGroupsCSVHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, g := range groups {
-		if err := cw.Write([]string{g.Name, strconv.FormatInt(g.EmployeeCount, 10)}); err != nil {
+		if err := cw.Write([]string{
+			sanitizeCSVCell(g.Name),
+			strconv.FormatInt(g.EmployeeCount, 10),
+		}); err != nil {
 			log.Printf("экспорт отделов (csv): ошибка строки: %v", err)
 			return
 		}
@@ -1944,7 +1963,11 @@ func (a *App) exportProjectsCSVHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, p := range projects {
-		if err := cw.Write([]string{p.Name, p.Code, p.Keyword}); err != nil {
+		if err := cw.Write([]string{
+			sanitizeCSVCell(p.Name),
+			sanitizeCSVCell(p.Code),
+			sanitizeCSVCell(p.Keyword),
+		}); err != nil {
 			log.Printf("экспорт проектов (csv): ошибка строки: %v", err)
 			return
 		}
