@@ -161,6 +161,21 @@ func migrateStartTimes(db *sql.DB) error {
 	return nil
 }
 
+const maxRequestBodyBytes = 1 << 20
+
+func maxBytesMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Body != nil {
+			if r.ContentLength > maxRequestBodyBytes {
+				http.Error(w, "Request Entity Too Large", http.StatusRequestEntityTooLarge)
+				return
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func main() {
 	configPath := flag.String("config", "config.json", "путь к файлу конфигурации")
 	flag.Parse()
@@ -250,7 +265,7 @@ func main() {
 	mux.HandleFunc("/employees/export/xlsx", app.requireAdmin(withExportWriteTimeout(app.exportEmployeesXLSXHandler)))
 	mux.HandleFunc("/employees/stats", app.requireAdmin(withExportWriteTimeout(app.employeeStatsExportHandler)))
 	mux.HandleFunc("/employees/stats/individual", app.requireAdmin(withExportWriteTimeout(app.individualEmployeeStatsExportHandler)))
-	handler := gzipMiddleware(securityHeadersMiddleware(app.csrfMiddleware(mux)))
+	handler := gzipMiddleware(securityHeadersMiddleware(app.csrfMiddleware(maxBytesMiddleware(mux))))
 	addr := cfg.ListenAddr + ":" + strconv.Itoa(cfg.ListenPort)
 	srv := &http.Server{
 		Addr:              addr,
