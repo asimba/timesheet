@@ -986,6 +986,33 @@ func listWorkEntriesByProject(db *sql.DB, projectID int64) ([]WorkEntry, error) 
 	return entries, rows.Err()
 }
 
+func listWorkEntriesByProjectAndMonth(db *sql.DB, projectID int64, month string) ([]WorkEntry, error) {
+	rows, err := db.Query(`
+		SELECT w.id, w.employee_id, e.login, e.last_name, e.first_name, e.middle_name, g.name,
+		       w.project_id, p.name, p.code,
+		       w.work_date, w.start_time, w.duration_minutes, w.comment
+		FROM work_entries w
+		JOIN employees e ON e.id = w.employee_id
+		JOIN groups g ON g.id = e.group_id
+		JOIN projects p ON p.id = w.project_id
+		WHERE w.project_id = ? AND substr(w.work_date, 1, 7) = ?
+		ORDER BY g.name ASC, e.last_name ASC, e.first_name ASC, w.work_date ASC
+	`, projectID, month)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var entries []WorkEntry
+	for rows.Next() {
+		var w WorkEntry
+		if err := w.Scan(rows); err != nil {
+			return nil, err
+		}
+		entries = append(entries, w)
+	}
+	return entries, rows.Err()
+}
+
 func listProjectWorkMonths(db *sql.DB, projectID int64) ([]string, error) {
 	rows, err := db.Query(`
 		SELECT DISTINCT substr(work_date, 1, 7) AS m
