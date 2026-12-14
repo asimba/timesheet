@@ -175,9 +175,10 @@ type TimesheetsData struct {
 	ViewedEmployeeID int64
 	ViewedLogin      string
 
-	Projects    []Project
-	WorkEntries []WorkEntry
-	WorkError   string
+	Projects        []Project
+	ProjectKeywords map[int64]string
+	WorkEntries     []WorkEntry
+	WorkError       string
 
 	WorksMonth      string
 	WorksMonthLabel string

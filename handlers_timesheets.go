@@ -133,6 +133,12 @@ func (a *App) fillTimesheetsMonthData(data *TimesheetsData, actor, month string)
 		return
 	}
 	data.Projects = projects
+	data.ProjectKeywords = make(map[int64]string, len(projects))
+	for _, p := range projects {
+		if p.Keyword != "" {
+			data.ProjectKeywords[p.ID] = p.Keyword
+		}
+	}
 	data.WorksMonth = month
 	data.WorksMonthLabel = monthLabel(month)
 	data.WorksCanPrev = false
@@ -198,6 +204,18 @@ func (a *App) writeWorksPartial(w http.ResponseWriter, r *http.Request, s Sessio
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return
 	}
+	projects, err := listProjects(a.db, "name", "asc", "")
+	if err != nil {
+		log.Printf("ошибка чтения проектов: %v", err)
+		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+		return
+	}
+	kw := make(map[int64]string, len(projects))
+	for _, p := range projects {
+		if p.Keyword != "" {
+			kw[p.ID] = p.Keyword
+		}
+	}
 	prevMonth := ""
 	canPrev := false
 	nextMonth := ""
@@ -223,6 +241,7 @@ func (a *App) writeWorksPartial(w http.ResponseWriter, r *http.Request, s Sessio
 		ProjectID       int64  `json:"project_id"`
 		ProjectName     string `json:"project_name"`
 		ProjectCode     string `json:"project_code"`
+		ProjectKeyword  string `json:"project_keyword"`
 		WorkDate        string `json:"work_date"`
 		StartTime       string `json:"start_time"`
 		DurationMinutes int64  `json:"duration_minutes"`
@@ -251,6 +270,7 @@ func (a *App) writeWorksPartial(w http.ResponseWriter, r *http.Request, s Sessio
 		resp.Works = append(resp.Works, workJSON{
 			ID: e.ID, EmployeeID: e.EmployeeID, EmployeeLogin: e.EmployeeLogin,
 			ProjectID: e.ProjectID, ProjectName: e.ProjectName, ProjectCode: e.ProjectCode,
+			ProjectKeyword: kw[e.ProjectID],
 			WorkDate: e.WorkDate, StartTime: e.StartTime,
 			DurationMinutes: e.DurationMinutes, Comment: e.Comment,
 		})

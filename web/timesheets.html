@@ -48,7 +48,7 @@
 <td>{{$w.StartTime}}</td>
 <td>{{endTime $w.StartTime $w.DurationMinutes}}</td>
 <td>{{durationHHMM $w.DurationMinutes}}</td>
-<td>{{$w.ProjectCode}}</td>
+<td>{{$w.ProjectCode}}{{if index $.ProjectKeywords $w.ProjectID}} ({{index $.ProjectKeywords $w.ProjectID}}){{end}}</td>
 <td class="comment-col">{{if $w.Comment}}{{$w.Comment}}{{else}}—{{end}}</td>
 <td class="actions-col-icon">
 {{if isEditableWorkDate $.Role $w.WorkDate}}
@@ -434,7 +434,7 @@ const tdDur = document.createElement('td');
 tdDur.textContent = String(Math.floor(totalDur / 60)).padStart(2, '0') + ':' + String(totalDur % 60).padStart(2, '0');
 tr.appendChild(tdDur);
 const tdProject = document.createElement('td');
-tdProject.textContent = w.project_code;
+tdProject.textContent = w.project_code + (w.project_keyword ? ' (' + w.project_keyword + ')' : '');
 tr.appendChild(tdProject);
 const tdComment = document.createElement('td');
 tdComment.className = 'comment-col';
