@@ -412,6 +412,21 @@ func (a *App) addWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 		reRenderWithError("Сотрудник не найден")
 		return
 	}
+	dup, err := workEntryExistsAt(a.db, employeeID, 0, workDate, startTime)
+	if err != nil {
+		log.Printf("ошибка проверки дубликата записи: %v", err)
+		a.auditFailWorkEntryF(r, s.User, "create", "work_entry", "db_error: %v", err)
+		reRenderWithError("Не удалось проверить запись")
+		return
+	}
+	if dup {
+		a.auditFailWorkEntry(r, s.User, "create",
+			"work_entry(employee_id="+strconv.FormatInt(employeeID, 10)+
+				", date="+workDate+", start="+startTime+")",
+			"duplicate_start_time")
+		reRenderWithError("Запись с таким временем начала уже существует")
+		return
+	}
 	prev, next, err := getPrevAndNextWorkEntries(a.db, employeeID, 0, workDate, startTime)
 	if err != nil {
 		log.Printf("ошибка чтения соседних записей табеля: %v", err)
@@ -646,7 +661,22 @@ func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 		reRenderWithError("Выбранный объект/проект не найден")
 		return
 	}
-	prev, next, err := getPrevAndNextWorkEntries(a.db, existing.EmployeeID, id, existing.WorkDate, existing.StartTime)
+	dup, err := workEntryExistsAt(a.db, existing.EmployeeID, id, workDate, startTime)
+	if err != nil {
+		log.Printf("ошибка проверки дубликата записи: %v", err)
+		a.auditFailWorkEntryF(r, s.User, "update", "work_entry(id="+idStr+")", "db_error: %v", err)
+		reRenderWithError("Не удалось проверить запись")
+		return
+	}
+	if dup {
+		a.auditFailWorkEntry(r, s.User, "update",
+			"work_entry(id="+idStr+", employee_id="+strconv.FormatInt(existing.EmployeeID, 10)+
+				", date="+workDate+", start="+startTime+")",
+			"duplicate_start_time")
+		reRenderWithError("Запись с таким временем начала уже существует")
+		return
+	}
+	prev, next, err := getPrevAndNextWorkEntries(a.db, existing.EmployeeID, id, workDate, startTime)
 	if err != nil {
 		log.Printf("ошибка чтения соседних записей табеля: %v", err)
 		a.auditFailWorkEntryF(r, s.User, "update", "work_entry(id="+idStr+")", "db_error: %v", err)
@@ -926,6 +956,22 @@ func targetWorkEntry(w *WorkEntry) string {
 		", date=" + w.WorkDate +
 		", start=" + w.StartTime +
 		", duration_min=" + strconv.FormatInt(w.DurationMinutes, 10) + ")"
+}
+
+func workEntryExistsAt(db *sql.DB, employeeID, excludeID int64, workDate, startTime string) (bool, error) {
+	var exists int
+	err := db.QueryRow(`
+		SELECT 1 FROM work_entries
+		WHERE employee_id = ? AND id <> ? AND work_date = ? AND start_time = ?
+		LIMIT 1
+	`, employeeID, excludeID, workDate, startTime).Scan(&exists)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func getPrevWorkEntry(db *sql.DB, employeeID, excludeID int64, workDate, startTime string) (*WorkEntry, error) {
