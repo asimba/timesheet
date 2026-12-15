@@ -131,15 +131,22 @@ func (a *App) exportTimesheetsHandler(w http.ResponseWriter, r *http.Request) {
 		if len(months) == 0 {
 			months = []string{worksMonth}
 		}
+		allEntries, err := listWorkEntriesByEmployee(a.db, employeeID)
+		if err != nil {
+			log.Printf("экспорт: ошибка чтения записей: %v", err)
+			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+			return
+		}
+		byMonth := make(map[string][]WorkEntry)
+		for _, e := range allEntries {
+			if len(e.WorkDate) >= 7 {
+				m := e.WorkDate[:7]
+				byMonth[m] = append(byMonth[m], e)
+			}
+		}
 		all := make([]sheetData, 0, len(months))
 		for _, m := range months {
-			es, err := listWorkEntriesByMonth(a.db, employeeID, m)
-			if err != nil {
-				log.Printf("экспорт: ошибка чтения записей за %s: %v", m, err)
-				http.Error(w, "Internal Server Error", http.StatusInternalServerError)
-				return
-			}
-			all = append(all, sheetData{month: m, entries: es})
+			all = append(all, sheetData{month: m, entries: byMonth[m]})
 		}
 		xlsxBytes, err = buildTimesheetXLSXAll(emp, all, projectKeywords)
 		if err != nil {
@@ -311,14 +318,31 @@ func (a *App) employeeStatsExportHandler(w http.ResponseWriter, r *http.Request)
 		targetMonths = []string{worksMonth}
 	}
 	sheets := make([]sheetData, 0, len(targetMonths))
-	for _, m := range targetMonths {
-		entries, err := listWorkEntriesByGroupAndMonth(a.db, id, m)
+	if scope == "all" {
+		allEntries, err := listWorkEntriesByGroup(a.db, id)
 		if err != nil {
-			log.Printf("экспорт статистики сотрудников: ошибка чтения записей за %s: %v", m, err)
+			log.Printf("экспорт статистики сотрудников: ошибка чтения записей: %v", err)
 			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 			return
 		}
-		sheets = append(sheets, sheetData{month: m, entries: entries})
+		byMonth := make(map[string][]WorkEntry)
+		for _, e := range allEntries {
+			if len(e.WorkDate) >= 7 {
+				m := e.WorkDate[:7]
+				byMonth[m] = append(byMonth[m], e)
+			}
+		}
+		for _, m := range targetMonths {
+			sheets = append(sheets, sheetData{month: m, entries: byMonth[m]})
+		}
+	} else {
+		entries, err := listWorkEntriesByGroupAndMonth(a.db, id, worksMonth)
+		if err != nil {
+			log.Printf("экспорт статистики сотрудников: ошибка чтения записей за %s: %v", worksMonth, err)
+			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+			return
+		}
+		sheets = append(sheets, sheetData{month: worksMonth, entries: entries})
 	}
 	xlsxBytes, err := buildEmployeeStatsXLSX(group.Name, sheets)
 	if err != nil {
@@ -816,6 +840,13 @@ func buildGroupStatsSheetXML(group *Group, worksMonth string, entries []WorkEntr
 			}
 		}
 	}
+	sort.Slice(keys, func(i, j int) bool {
+		pi, pj := agg[keys[i]], agg[keys[j]]
+		if pi.projectName != pj.projectName {
+			return pi.projectName < pj.projectName
+		}
+		return pi.projectCode < pj.projectCode
+	})
 	rowNum := 6
 	idx := 1
 	for _, k := range keys {
@@ -933,6 +964,7 @@ func buildEmployeeStatsSheetXML(groupName, worksMonth string, entries []WorkEntr
 		}
 		agg[empName].duration += e.DurationMinutes
 	}
+	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
 	rowNum := 6
 	idx := 1
 	for _, k := range keys {
@@ -1234,14 +1266,31 @@ func (a *App) individualEmployeeStatsExportHandler(w http.ResponseWriter, r *htt
 		targetMonths = []string{worksMonth}
 	}
 	sheets := make([]sheetData, 0, len(targetMonths))
-	for _, m := range targetMonths {
-		entries, err := listWorkEntriesByEmployeeAndMonth(a.db, id, m)
+	if scope == "all" {
+		allEntries, err := listWorkEntriesByEmployee(a.db, id)
 		if err != nil {
-			log.Printf("экспорт статистики сотрудника: ошибка чтения записей за %s: %v", m, err)
+			log.Printf("экспорт статистики сотрудника: ошибка чтения записей: %v", err)
 			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 			return
 		}
-		sheets = append(sheets, sheetData{month: m, entries: entries})
+		byMonth := make(map[string][]WorkEntry)
+		for _, e := range allEntries {
+			if len(e.WorkDate) >= 7 {
+				m := e.WorkDate[:7]
+				byMonth[m] = append(byMonth[m], e)
+			}
+		}
+		for _, m := range targetMonths {
+			sheets = append(sheets, sheetData{month: m, entries: byMonth[m]})
+		}
+	} else {
+		entries, err := listWorkEntriesByEmployeeAndMonth(a.db, id, worksMonth)
+		if err != nil {
+			log.Printf("экспорт статистики сотрудника: ошибка чтения записей за %s: %v", worksMonth, err)
+			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+			return
+		}
+		sheets = append(sheets, sheetData{month: worksMonth, entries: entries})
 	}
 	fullName := formatFullName(emp.LastName, emp.FirstName, emp.MiddleName)
 	xlsxBytes, err := buildIndividualEmployeeStatsXLSX(emp.GroupName, fullName, sheets)
@@ -1323,6 +1372,13 @@ func buildIndividualEmployeeStatsSheetXML(groupName, empName, worksMonth string,
 		}
 		agg[key].duration += e.DurationMinutes
 	}
+	sort.Slice(keys, func(i, j int) bool {
+		pi, pj := agg[keys[i]], agg[keys[j]]
+		if pi.projectName != pj.projectName {
+			return pi.projectName < pj.projectName
+		}
+		return pi.projectCode < pj.projectCode
+	})
 	rowNum := 6
 	idx := 1
 	totalDuration := int64(0)

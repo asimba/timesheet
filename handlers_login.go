@@ -1,6 +1,7 @@
 package main
 
 import (
+	"database/sql"
 	"errors"
 	"log"
 	"net/http"
@@ -89,8 +90,17 @@ func (a *App) loginHandler(w http.ResponseWriter, r *http.Request) {
 			deviceID, err := getOrCreateDeviceID(w, r)
 			if err != nil {
 				log.Printf("не удалось создать device_id: %v", err)
-			} else if err := rememberUserDevice(a.db, admin.User, deviceID); err != nil {
-				log.Printf("не удалось запомнить устройство: %v", err)
+			} else {
+				prevOwner, ownerErr := getUserDeviceOwner(a.db, deviceID)
+				if ownerErr != nil {
+					log.Printf("не удалось прочитать владельца device_id: %v", ownerErr)
+				}
+				if err := rememberUserDevice(a.db, admin.User, deviceID); err != nil {
+					log.Printf("не удалось запомнить устройство: %v", err)
+				} else if ownerErr == nil && prevOwner != "" && prevOwner != admin.User {
+					a.auditOK(r, admin.User, "device_rebind",
+						"device_id="+deviceID+" prev_owner="+prevOwner)
+				}
 			}
 			a.login.Reset(ip, username)
 			a.auditOK(r, admin.User, "login", "session role=admin")
@@ -141,12 +151,33 @@ func (a *App) loginHandler(w http.ResponseWriter, r *http.Request) {
 	deviceID, err := getOrCreateDeviceID(w, r)
 	if err != nil {
 		log.Printf("не удалось создать device_id: %v", err)
-	} else if err := rememberUserDevice(a.db, emp.Login, deviceID); err != nil {
-		log.Printf("не удалось запомнить устройство: %v", err)
+	} else {
+		prevOwner, ownerErr := getUserDeviceOwner(a.db, deviceID)
+		if ownerErr != nil {
+			log.Printf("не удалось прочитать владельца device_id: %v", ownerErr)
+		}
+		if err := rememberUserDevice(a.db, emp.Login, deviceID); err != nil {
+			log.Printf("не удалось запомнить устройство: %v", err)
+		} else if ownerErr == nil && prevOwner != "" && prevOwner != emp.Login {
+			a.auditOK(r, emp.Login, "device_rebind",
+				"device_id="+deviceID+" prev_owner="+prevOwner)
+		}
 	}
 	a.login.Reset(ip, username)
 	a.auditOK(r, emp.Login, "login", "session role=employee")
 	http.Redirect(w, r, "/timesheets", http.StatusSeeOther)
+}
+
+func getUserDeviceOwner(db *sql.DB, deviceID string) (string, error) {
+	var login string
+	err := db.QueryRow(`SELECT user_login FROM user_devices WHERE device_id = ?`, deviceID).Scan(&login)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return login, nil
 }
 
 func redirectByRole(w http.ResponseWriter, r *http.Request, role Role) {

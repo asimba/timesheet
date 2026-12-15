@@ -65,11 +65,16 @@ func (a *App) clientIP(r *http.Request) string {
 			if ip == nil {
 				continue
 			}
+			if ipInNets(ip, a.cfg.TrustedNets) {
+				continue
+			}
 			return candidate
 		}
 	}
-	if xrip := strings.TrimSpace(r.Header.Get("X-Real-IP")); xrip != "" && isIP(xrip) {
-		return xrip
+	if xrip := strings.TrimSpace(r.Header.Get("X-Real-IP")); xrip != "" {
+		if ip := net.ParseIP(xrip); ip != nil && !ipInNets(ip, a.cfg.TrustedNets) {
+			return xrip
+		}
 	}
 	return remote
 }

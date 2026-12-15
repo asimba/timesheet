@@ -1052,19 +1052,11 @@ func findUserDevice(db *sql.DB, deviceID string) (string, error) {
 }
 
 func rememberUserDevice(db *sql.DB, login, deviceID string) error {
-	var existingLogin string
-	err := db.QueryRow(`SELECT user_login FROM user_devices WHERE device_id = ?`, deviceID).Scan(&existingLogin)
-	if err == nil && existingLogin != login {
-		return fmt.Errorf("device_id %q already bound to %q", deviceID, existingLogin)
-	}
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	_, err = db.Exec(`
+	_, err := db.Exec(`
 		INSERT INTO user_devices (user_login, device_id, created_at, last_seen)
 		VALUES (?, ?, ?, ?)
-		ON CONFLICT(device_id) DO UPDATE SET last_seen = excluded.last_seen
+		ON CONFLICT(device_id) DO UPDATE SET user_login = excluded.user_login, last_seen = excluded.last_seen
 	`, login, deviceID, now, now)
 	return err
 }

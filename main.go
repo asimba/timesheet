@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"embed"
+	"errors"
 	"flag"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
@@ -163,14 +165,49 @@ func migrateStartTimes(db *sql.DB) error {
 
 const maxRequestBodyBytes = 1 << 20
 
-func maxBytesMiddleware(next http.Handler) http.Handler {
+type maxBytesReadCloser struct {
+	rc    io.ReadCloser
+	req   *http.Request
+	app   *App
+	limit int64
+	hit   bool
+}
+
+func (m *maxBytesReadCloser) Read(p []byte) (int, error) {
+	n, err := m.rc.Read(p)
+	if err != nil && !m.hit {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			m.hit = true
+			m.app.auditFail(m.req, "", "request_too_large", m.req.URL.Path,
+				"reason=max_bytes_reader limit="+strconv.FormatInt(m.limit, 10))
+		}
+	}
+	return n, err
+}
+
+func (m *maxBytesReadCloser) Close() error {
+	return m.rc.Close()
+}
+
+func (a *App) maxBytesMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Body != nil {
-			if r.ContentLength > maxRequestBodyBytes {
-				http.Error(w, "Request Entity Too Large", http.StatusRequestEntityTooLarge)
-				return
-			}
-			r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+		if r.Body == nil {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if r.ContentLength > maxRequestBodyBytes {
+			a.auditFail(r, "", "request_too_large", r.URL.Path,
+				"reason=content_length limit="+strconv.FormatInt(maxRequestBodyBytes, 10)+
+					" content_length="+strconv.FormatInt(r.ContentLength, 10))
+			http.Error(w, "Request Entity Too Large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		r.Body = &maxBytesReadCloser{
+			rc:    http.MaxBytesReader(w, r.Body, maxRequestBodyBytes),
+			req:   r,
+			app:   a,
+			limit: maxRequestBodyBytes,
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -265,7 +302,7 @@ func main() {
 	mux.HandleFunc("/employees/export/xlsx", app.requireAdmin(withExportWriteTimeout(app.exportEmployeesXLSXHandler)))
 	mux.HandleFunc("/employees/stats", app.requireAdmin(withExportWriteTimeout(app.employeeStatsExportHandler)))
 	mux.HandleFunc("/employees/stats/individual", app.requireAdmin(withExportWriteTimeout(app.individualEmployeeStatsExportHandler)))
-	handler := gzipMiddleware(securityHeadersMiddleware(app.csrfMiddleware(maxBytesMiddleware(mux))))
+	handler := gzipMiddleware(securityHeadersMiddleware(app.maxBytesMiddleware(app.csrfMiddleware(mux))))
 	addr := cfg.ListenAddr + ":" + strconv.Itoa(cfg.ListenPort)
 	srv := &http.Server{
 		Addr:              addr,
