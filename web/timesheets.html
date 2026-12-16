@@ -144,7 +144,7 @@ data-ajax-month="works"
 <label for="workEnd">Время окончания</label>
 <input type="time" id="workEnd" name="end_time" value="{{.AddWorkEnd}}">
 </div>
-<div class="field" id="durationField" style="display:none;">
+<div class="field initially-hidden" id="durationField">
 <label>Длительность</label>
 <div class="duration-row">
 <input type="number" id="durH" name="duration_h" min="0" max="8" value="{{if .AddWorkDurationH}}{{.AddWorkDurationH}}{{else}}0{{end}}">
@@ -209,7 +209,7 @@ data-ajax-month="works"
 <label for="editWorkEnd">Время окончания</label>
 <input type="time" id="editWorkEnd" name="end_time">
 </div>
-<div class="field" id="editDurationField" style="display:none;">
+<div class="field initially-hidden" id="editDurationField">
 <label>Длительность</label>
 <div class="duration-row">
 <input type="number" id="editDurH" name="duration_h" min="0" max="8" value="{{if .EditWorkDurationH}}{{.EditWorkDurationH}}{{else}}0{{end}}">
@@ -268,7 +268,7 @@ href="/timesheets/export?{{if eq .Role "admin"}}employee_id={{.ViewedEmployeeID}
 <p class="modal-question">Вы действительно хотите выйти?</p>
 <div class="modal-actions">
 <button type="button" class="btn btn-secondary" data-close="logout">Отмена</button>
-<form method="POST" action="/logout" style="display:inline;">
+<form method="POST" action="/logout" class="logout-form">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <button type="submit" class="btn">Выйти</button>
 </form>

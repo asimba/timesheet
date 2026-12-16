@@ -154,7 +154,7 @@ href="/config?groups_dir={{.GroupsDir}}&groups_page={{add .GroupsPage 1}}&projec
 <svg class="icon"><use href="/static/icons.svg#icon-download"/></svg>
 </button>
 </div>
-<div class="field" style="margin-bottom: 16px;">
+<div class="field field-search">
 <input type="text" id="employeesSearchInput" placeholder="Поиск по ФИО или логину..." value="{{.EmployeesSearch}}">
 </div>
 {{if .EmployeesGroupID}}
@@ -300,7 +300,7 @@ href="/config?groups_dir={{.GroupsDir}}&groups_page={{.GroupsPage}}&projects_sor
 <svg class="icon"><use href="/static/icons.svg#icon-download"/></svg>
 </button>
 </div>
-<div class="field" style="margin-bottom: 16px;">
+<div class="field field-search">
 <input type="text" id="projectsSearchInput" placeholder="Поиск по наименованию или шифру..." value="{{.ProjectsSearch}}">
 </div>
 {{if .Projects}}
@@ -757,7 +757,7 @@ value="{{.AddMiddleName}}">
 <p class="modal-question">Вы действительно хотите выйти?</p>
 <div class="modal-actions">
 <button type="button" class="btn btn-secondary" data-close="logout">Отмена</button>
-<form method="POST" action="/logout" style="display:inline;">
+<form method="POST" action="/logout" class="logout-form">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <button type="submit" class="btn">Выйти</button>
 </form>

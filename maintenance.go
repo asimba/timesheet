@@ -60,9 +60,11 @@ func (a *App) startMaintenanceLoop(ctx context.Context) {
 }
 
 func (a *App) runOptimize() error {
+	start := time.Now()
 	if _, err := a.db.Exec(`PRAGMA optimize`); err != nil {
 		return fmt.Errorf("PRAGMA optimize: %w", err)
 	}
+	log.Printf("PRAGMA optimize выполнен за %s", time.Since(start).Round(time.Millisecond))
 	return nil
 }
 
