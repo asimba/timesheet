@@ -1,7 +1,10 @@
 package main
 
 import (
+	"crypto/rand"
+	"crypto/subtle"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"log"
 	"net/http"
@@ -9,6 +12,50 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 )
+
+const loginCSRFCookieName = "csrf_login"
+
+func newLoginCSRFToken() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
+func (a *App) ensureLoginCSRFCookie(w http.ResponseWriter, r *http.Request) (string, error) {
+	if c, err := r.Cookie(loginCSRFCookieName); err == nil && c.Value != "" {
+		return c.Value, nil
+	}
+	token, err := newLoginCSRFToken()
+	if err != nil {
+		return "", err
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     loginCSRFCookieName,
+		Value:    token,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   60 * 60 * 24,
+	})
+	return token, nil
+}
+
+func (a *App) validateLoginCSRF(r *http.Request) bool {
+	c, err := r.Cookie(loginCSRFCookieName)
+	if err != nil || c.Value == "" {
+		return false
+	}
+	formToken := r.FormValue("csrf_token")
+	if formToken == "" {
+		return false
+	}
+	if len(formToken) != len(c.Value) {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(formToken), []byte(c.Value)) == 1
+}
 
 func (a *App) loginHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
@@ -48,10 +95,16 @@ func (a *App) loginHandler(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		csrfToken, err := a.ensureLoginCSRFCookie(w, r)
+		if err != nil {
+			log.Printf("не удалось создать csrf_login: %v", err)
+			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+			return
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		if err := a.tmpl.Login.Execute(w, LoginData{
 			WorkEntriesEditDays: a.cfg.WorkEntriesEditDays,
-			CSRFToken:           a.csrfTokenForTemplate(r),
+			CSRFToken:           csrfToken,
 		}); err != nil {
 			log.Printf("ошибка рендера login: %v", err)
 		}
@@ -61,15 +114,21 @@ func (a *App) loginHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	if !a.validateLoginCSRF(r) {
+		a.auditFail(r, "", "login", "session", "invalid_csrf")
+		http.Error(w, "Forbidden", http.StatusForbidden)
+		return
+	}
 	username := r.FormValue("username")
 	password := r.FormValue("password")
 	if username == "" || password == "" {
 		a.auditFail(r, username, "login", "session", "empty_credentials")
+		csrfToken, _ := a.ensureLoginCSRFCookie(w, r)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		a.tmpl.Login.Execute(w, LoginData{
 			Error:               "Заполните все поля",
 			WorkEntriesEditDays: a.cfg.WorkEntriesEditDays,
-			CSRFToken:           a.csrfTokenForTemplate(r),
+			CSRFToken:           csrfToken,
 		})
 		return
 	}
@@ -114,32 +173,35 @@ func (a *App) loginHandler(w http.ResponseWriter, r *http.Request) {
 			bcrypt.CompareHashAndPassword(dummyBcryptHash, []byte(password))
 			a.login.RecordFailure(ip, username)
 			a.auditFail(r, username, "login", "session", "invalid_credentials")
+			csrfToken, _ := a.ensureLoginCSRFCookie(w, r)
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			a.tmpl.Login.Execute(w, LoginData{
 				Error:               "Неверное имя пользователя или пароль",
 				WorkEntriesEditDays: a.cfg.WorkEntriesEditDays,
-				CSRFToken:           a.csrfTokenForTemplate(r),
+				CSRFToken:           csrfToken,
 			})
 			return
 		}
 		log.Printf("ошибка чтения сотрудника при логине: %v", err)
 		a.auditFailF(r, username, "login", "session", "db_error: %v", err)
+		csrfToken, _ := a.ensureLoginCSRFCookie(w, r)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		a.tmpl.Login.Execute(w, LoginData{
 			Error:               "Неверное имя пользователя или пароль",
 			WorkEntriesEditDays: a.cfg.WorkEntriesEditDays,
-			CSRFToken:           a.csrfTokenForTemplate(r),
+			CSRFToken:           csrfToken,
 		})
 		return
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(emp.PasswordHash), []byte(password)); err != nil {
 		a.login.RecordFailure(ip, username)
 		a.auditFail(r, username, "login", "session", "invalid_credentials")
+		csrfToken, _ := a.ensureLoginCSRFCookie(w, r)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		a.tmpl.Login.Execute(w, LoginData{
 			Error:               "Неверное имя пользователя или пароль",
 			WorkEntriesEditDays: a.cfg.WorkEntriesEditDays,
-			CSRFToken:           a.csrfTokenForTemplate(r),
+			CSRFToken:           csrfToken,
 		})
 		return
 	}

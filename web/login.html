@@ -9,6 +9,7 @@
 <body>
 <form class="login-box" method="POST" action="/login">
 <h1>Вход в систему</h1>
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <div class="field">
 <label for="username">Имя пользователя</label>
 <input type="text" id="username" name="username" required autocomplete="username">
