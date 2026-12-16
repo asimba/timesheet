@@ -79,12 +79,26 @@ func (a *App) clientIP(r *http.Request) string {
 	return remote
 }
 
+func sanitizeLogValue(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.Map(func(r rune) rune {
+		if r == '\r' || r == '\n' {
+			return ' '
+		}
+		return r
+	}, s)
+}
+
 func (a *App) auditOK(r *http.Request, user, action, target string) {
-	log.Printf("[AUDIT] ip=%s user=%s action=%s target=%s result=ok", a.clientIP(r), user, action, target)
+	log.Printf("[AUDIT] ip=%s user=%s action=%s target=%s result=ok",
+		a.clientIP(r), sanitizeLogValue(user), sanitizeLogValue(action), sanitizeLogValue(target))
 }
 
 func (a *App) auditFail(r *http.Request, user, action, target, reason string) {
-	log.Printf("[AUDIT] ip=%s user=%s action=%s target=%s result=fail reason=%s", a.clientIP(r), user, action, target, reason)
+	log.Printf("[AUDIT] ip=%s user=%s action=%s target=%s result=fail reason=%s",
+		a.clientIP(r), sanitizeLogValue(user), sanitizeLogValue(action), sanitizeLogValue(target), sanitizeLogValue(reason))
 }
 
 func (a *App) auditFailF(r *http.Request, user, action, target, format string, args ...any) {
@@ -114,13 +128,17 @@ func targetEmployee(id int64, login string) string {
 
 func (a *App) auditOKWorkEntry(r *http.Request, user, action string, id, employeeID, projectID int64, workDate, startTime string, duration int64) {
 	log.Printf("[AUDIT] ip=%s user=%s action=%s target=work_entry(id=%d, employee_id=%d, project_id=%d, date=%s, start=%s, duration_min=%d) result=ok",
-		a.clientIP(r), user, action, id, employeeID, projectID, workDate, startTime, duration)
+		a.clientIP(r), sanitizeLogValue(user), sanitizeLogValue(action), id, employeeID, projectID,
+		sanitizeLogValue(workDate), sanitizeLogValue(startTime), duration)
 }
 
 func (a *App) auditFailWorkEntry(r *http.Request, user, action, target, reason string) {
-	log.Printf("[AUDIT] ip=%s user=%s action=%s target=%s result=fail reason=%s", a.clientIP(r), user, action, target, reason)
+	log.Printf("[AUDIT] ip=%s user=%s action=%s target=%s result=fail reason=%s",
+		a.clientIP(r), sanitizeLogValue(user), sanitizeLogValue(action), sanitizeLogValue(target), sanitizeLogValue(reason))
 }
 
 func (a *App) auditFailWorkEntryF(r *http.Request, user, action, target, format string, args ...any) {
-	log.Printf("[AUDIT] ip=%s user=%s action=%s target=%s result=fail reason=%s", a.clientIP(r), user, action, target, fmt.Sprintf(format, args...))
+	log.Printf("[AUDIT] ip=%s user=%s action=%s target=%s result=fail reason=%s",
+		a.clientIP(r), sanitizeLogValue(user), sanitizeLogValue(action), sanitizeLogValue(target),
+		sanitizeLogValue(fmt.Sprintf(format, args...)))
 }
