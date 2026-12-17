@@ -22,10 +22,12 @@ type MaintenanceConfig struct {
 }
 
 type Config struct {
-	ListenAddr string `json:"listen_addr"`
-	ListenPort int    `json:"listen_port"`
-	DBPath     string `json:"db_path"`
-	LogFile    string `json:"log_file,omitempty"`
+	ListenAddr  string   `json:"listen_addr"`
+	ListenPort  int      `json:"listen_port"`
+	ListenAddrs []string `json:"listen_addrs,omitempty"`
+
+	DBPath  string `json:"db_path"`
+	LogFile string `json:"log_file,omitempty"`
 
 	Admins []AdminAccount `json:"admins"`
 
@@ -76,6 +78,60 @@ func parseTrustedProxies(items []string) ([]*net.IPNet, error) {
 	return nets, nil
 }
 
+func normalizeListenAddrs(cfg *Config) ([]string, error) {
+	var addrs []string
+	seen := make(map[string]bool)
+	add := func(addr string) {
+		addr = strings.TrimSpace(addr)
+		if addr == "" || seen[addr] {
+			return
+		}
+		seen[addr] = true
+		addrs = append(addrs, addr)
+	}
+	for _, raw := range cfg.ListenAddrs {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		if strings.Contains(raw, ":") {
+			add(raw)
+		} else {
+			add(raw + ":" + "8080")
+		}
+	}
+	if len(addrs) == 0 {
+		host := cfg.ListenAddr
+		if host == "" {
+			host = "127.0.0.1"
+		}
+		port := cfg.ListenPort
+		if port == 0 {
+			port = 8080
+		}
+		add(host + ":" + fmt.Sprintf("%d", port))
+	}
+	for _, a := range addrs {
+		host, portStr, err := net.SplitHostPort(a)
+		if err != nil {
+			return nil, fmt.Errorf("некорректный адрес прослушивания %q: %w", a, err)
+		}
+		if host != "" && net.ParseIP(host) == nil {
+			if _, err := net.ResolveIPAddr("ip", host); err != nil {
+				return nil, fmt.Errorf("не удалось разрешить хост %q в адресе %q: %w", host, a, err)
+			}
+		}
+		if portStr == "" {
+			return nil, fmt.Errorf("не указан порт в адресе %q", a)
+		}
+		port, err := net.LookupPort("tcp", portStr)
+		if err != nil || port < 1 || port > 65535 {
+			return nil, fmt.Errorf("некорректный порт %q в адресе %q", portStr, a)
+		}
+	}
+	return addrs, nil
+}
+
 func loadConfig(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -85,7 +141,7 @@ func loadConfig(path string) (*Config, error) {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return nil, err
 	}
-	if cfg.ListenAddr == "" {
+	if cfg.ListenAddr == "" && len(cfg.ListenAddrs) == 0 {
 		cfg.ListenAddr = "127.0.0.1"
 	}
 	if cfg.ListenPort == 0 {
@@ -134,5 +190,10 @@ func loadConfig(path string) (*Config, error) {
 		return nil, err
 	}
 	cfg.TrustedNets = nets
+	addrs, err := normalizeListenAddrs(&cfg)
+	if err != nil {
+		return nil, err
+	}
+	cfg.ListenAddrs = addrs
 	return &cfg, nil
 }

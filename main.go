@@ -14,6 +14,8 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -303,16 +305,35 @@ func main() {
 	mux.HandleFunc("/employees/stats", app.requireAdmin(withExportWriteTimeout(app.employeeStatsExportHandler)))
 	mux.HandleFunc("/employees/stats/individual", app.requireAdmin(withExportWriteTimeout(app.individualEmployeeStatsExportHandler)))
 	handler := gzipMiddleware(securityHeadersMiddleware(app.maxBytesMiddleware(app.csrfMiddleware(mux))))
-	addr := cfg.ListenAddr + ":" + strconv.Itoa(cfg.ListenPort)
-	srv := &http.Server{
-		Addr:              addr,
-		Handler:           handler,
-		ReadTimeout:       15 * time.Second,
-		ReadHeaderTimeout: 5 * time.Second,
-		WriteTimeout:      60 * time.Second,
-		IdleTimeout:       120 * time.Second,
+	servers := make([]*managedServer, 0, len(cfg.ListenAddrs))
+	var aliveCount atomic.Int32
+	onStateChange := func() {
+		var n int32
+		for _, s := range servers {
+			if s.IsAlive() {
+				n++
+			}
+		}
+		aliveCount.Store(n)
 	}
-	log.Printf("Сервер запущен: http://%s", addr)
+	for _, addr := range cfg.ListenAddrs {
+		ms := newManagedServer(addr, handler)
+		servers = append(servers, ms)
+		ms.Start(ctx, onStateChange)
+	}
+	var firstAttemptWG sync.WaitGroup
+	for _, ms := range servers {
+		firstAttemptWG.Add(1)
+		go func(m *managedServer) {
+			defer firstAttemptWG.Done()
+			m.waitFirstAttempt()
+		}(ms)
+	}
+	firstAttemptWG.Wait()
+	if aliveCount.Load() == 0 {
+		log.Fatalf("не удалось запустить ни один HTTP-сервер (все адреса из listen_addrs недоступны)")
+	}
+	log.Printf("Запущено HTTP-серверов: %d из %d", aliveCount.Load(), len(cfg.ListenAddrs))
 	log.Printf("База данных: %s", cfg.DBPath)
 	if cfg.LogFile != "" {
 		log.Printf("Логи пишутся в файл: %s", cfg.LogFile)
@@ -322,27 +343,16 @@ func main() {
 		log.Printf("Резервирование БД: dir=%s каждые %d мин (хранить %d последних)",
 			cfg.BackupDir, cfg.BackupIntervalMinutes, cfg.BackupKeep)
 	}
-	errCh := make(chan error, 1)
-	go func() {
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			errCh <- err
-		}
-	}()
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	select {
-	case s := <-sigCh:
-		log.Printf("получен сигнал %s — завершаемся", s)
-	case err := <-errCh:
-		log.Printf("ошибка HTTP-сервера: %v", err)
-	}
+	s := <-sigCh
+	log.Printf("получен сигнал %s — завершаемся", s)
 	stopBackground()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		log.Printf("ошибка graceful shutdown: %v", err)
-		if cerr := srv.Close(); cerr != nil {
-			log.Printf("ошибка принудительного закрытия сервера: %v", cerr)
+	for _, ms := range servers {
+		if err := ms.Shutdown(shutdownCtx); err != nil {
+			log.Printf("ошибка graceful shutdown (%s): %v", ms.addr, err)
 		}
 	}
 	log.Printf("сервер остановлен")
