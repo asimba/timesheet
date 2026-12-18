@@ -1,5 +1,4 @@
 package main
-
 import (
 	"archive/zip"
 	"bytes"
@@ -14,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 )
-
 func sanitizeFilename(s string) string {
 	cleaned := strings.Map(func(r rune) rune {
 		switch r {
@@ -35,7 +33,6 @@ func sanitizeFilename(s string) string {
 	}
 	return cleaned
 }
-
 func sanitizeCSVCell(s string) string {
 	if s == "" {
 		return s
@@ -46,7 +43,6 @@ func sanitizeCSVCell(s string) string {
 	}
 	return s
 }
-
 func setAttachmentHeaders(w http.ResponseWriter, filename string, contentLength int, contentType string) {
 	safe := sanitizeFilename(filename)
 	ascii := make([]byte, 0, len(safe))
@@ -67,15 +63,25 @@ func setAttachmentHeaders(w http.ResponseWriter, filename string, contentLength 
 	w.Header().Set("Content-Length", strconv.Itoa(contentLength))
 	w.Header().Set("Cache-Control", "no-store")
 }
-
-func (a *App) exportTimesheetsHandler(w http.ResponseWriter, r *http.Request) {
+func exportAccess(w http.ResponseWriter, r *http.Request, requireAdmin bool) (Session, bool) {
 	s, ok := sessionFromContext(r)
 	if !ok {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
+		return Session{}, false
+	}
+	if requireAdmin && s.Role != RoleAdmin {
+		http.Error(w, "Forbidden", http.StatusForbidden)
+		return Session{}, false
 	}
 	if r.Method != http.MethodGet {
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+		return Session{}, false
+	}
+	return s, true
+}
+func (a *App) exportTimesheetsHandler(w http.ResponseWriter, r *http.Request) {
+	s, ok := exportAccess(w, r, false)
+	if !ok {
 		return
 	}
 	employeeID := s.EmployeeID
@@ -177,19 +183,9 @@ func (a *App) exportTimesheetsHandler(w http.ResponseWriter, r *http.Request) {
 	a.auditOK(r, s.User, "export_timesheets",
 		targetEmployee(emp.ID, emp.Login)+" scope="+scope+" month="+worksMonth)
 }
-
 func (a *App) groupStatsExportHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := sessionFromContext(r)
+	s, ok := exportAccess(w, r, true)
 	if !ok {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
-	}
-	if s.Role != RoleAdmin {
-		http.Error(w, "Forbidden", http.StatusForbidden)
-		return
-	}
-	if r.Method != http.MethodGet {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	idStr := strings.TrimSpace(r.URL.Query().Get("group_id"))
@@ -269,19 +265,9 @@ func (a *App) groupStatsExportHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	a.auditOK(r, s.User, "export_group_stats", targetGroup(group.ID, group.Name)+" scope="+scope)
 }
-
 func (a *App) employeeStatsExportHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := sessionFromContext(r)
+	s, ok := exportAccess(w, r, true)
 	if !ok {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
-	}
-	if s.Role != RoleAdmin {
-		http.Error(w, "Forbidden", http.StatusForbidden)
-		return
-	}
-	if r.Method != http.MethodGet {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	idStr := strings.TrimSpace(r.URL.Query().Get("group_id"))
@@ -361,19 +347,9 @@ func (a *App) employeeStatsExportHandler(w http.ResponseWriter, r *http.Request)
 	}
 	a.auditOK(r, s.User, "export_employee_stats", targetGroup(group.ID, group.Name)+" scope="+scope)
 }
-
 func (a *App) projectStatsExportHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := sessionFromContext(r)
+	s, ok := exportAccess(w, r, true)
 	if !ok {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
-	}
-	if s.Role != RoleAdmin {
-		http.Error(w, "Forbidden", http.StatusForbidden)
-		return
-	}
-	if r.Method != http.MethodGet {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	idStr := strings.TrimSpace(r.URL.Query().Get("project_id"))
@@ -457,7 +433,6 @@ func (a *App) projectStatsExportHandler(w http.ResponseWriter, r *http.Request) 
 	}
 	a.auditOK(r, s.User, "export_project_stats", targetProject(project.ID, project.Name, project.Code)+" scope="+scope)
 }
-
 func packageXLSX(
 	sheets []sheetData,
 	buildWorkbook func([]sheetData) string,
@@ -499,22 +474,18 @@ func packageXLSX(
 	}
 	return buf.Bytes(), nil
 }
-
 func buildTimesheetXLSX(emp *Employee, worksMonth string, entries []WorkEntry, projectKeywords map[int64]string) ([]byte, error) {
 	return buildTimesheetXLSXSheets(emp, []sheetData{
 		{month: worksMonth, entries: entries},
 	}, projectKeywords)
 }
-
 type sheetData struct {
 	month   string
 	entries []WorkEntry
 }
-
 func buildTimesheetXLSXAll(emp *Employee, sheets []sheetData, projectKeywords map[int64]string) ([]byte, error) {
 	return buildTimesheetXLSXSheets(emp, sheets, projectKeywords)
 }
-
 func buildTimesheetXLSXSheets(emp *Employee, sheets []sheetData, projectKeywords map[int64]string) ([]byte, error) {
 	return packageXLSX(sheets,
 		buildWorkbookXMLMulti,
@@ -523,7 +494,6 @@ func buildTimesheetXLSXSheets(emp *Employee, sheets []sheetData, projectKeywords
 		},
 	)
 }
-
 func buildGroupStatsXLSX(group *Group, sheets []sheetData) ([]byte, error) {
 	return packageXLSX(sheets,
 		buildWorkbookXMLMulti,
@@ -532,7 +502,6 @@ func buildGroupStatsXLSX(group *Group, sheets []sheetData) ([]byte, error) {
 		},
 	)
 }
-
 func buildEmployeeStatsXLSX(groupName string, sheets []sheetData) ([]byte, error) {
 	return packageXLSX(sheets,
 		buildWorkbookXMLMulti,
@@ -541,7 +510,6 @@ func buildEmployeeStatsXLSX(groupName string, sheets []sheetData) ([]byte, error
 		},
 	)
 }
-
 func buildProjectStatsXLSX(project *Project, sheets []sheetData) ([]byte, error) {
 	return packageXLSX(sheets,
 		buildWorkbookXMLMulti,
@@ -550,7 +518,6 @@ func buildProjectStatsXLSX(project *Project, sheets []sheetData) ([]byte, error)
 		},
 	)
 }
-
 func colWidthFromMaxLen(maxLen int) float64 {
 	if maxLen <= 0 {
 		maxLen = 1
@@ -558,7 +525,6 @@ func colWidthFromMaxLen(maxLen int) float64 {
 	w := float64(maxLen)*1.2 + 2
 	return math.Round(w*100) / 100
 }
-
 func buildContentTypesXML(sheetCount int) string {
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
@@ -573,7 +539,6 @@ func buildContentTypesXML(sheetCount int) string {
 	b.WriteString(`</Types>`)
 	return b.String()
 }
-
 func buildWorkbookXMLMulti(sheets []sheetData) string {
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
@@ -594,7 +559,6 @@ func buildWorkbookXMLMulti(sheets []sheetData) string {
 	b.WriteString(`</sheets></workbook>`)
 	return b.String()
 }
-
 func buildWorkbookRelsXMLMulti(sheetCount int) string {
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
@@ -606,7 +570,6 @@ func buildWorkbookRelsXMLMulti(sheetCount int) string {
 	b.WriteString(`</Relationships>`)
 	return b.String()
 }
-
 func buildSheetXML(emp *Employee, worksMonth string, entries []WorkEntry, projectKeywords map[int64]string) string {
 	projectLabel := func(e WorkEntry) string {
 		code := e.ProjectCode
@@ -772,7 +735,6 @@ func buildSheetXML(emp *Employee, worksMonth string, entries []WorkEntry, projec
 	b.WriteString(`</worksheet>`)
 	return b.String()
 }
-
 func buildGroupStatsSheetXML(group *Group, worksMonth string, entries []WorkEntry) string {
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
@@ -913,7 +875,6 @@ func buildGroupStatsSheetXML(group *Group, worksMonth string, entries []WorkEntr
 	b.WriteString(`</worksheet>`)
 	return b.String()
 }
-
 func buildEmployeeStatsSheetXML(groupName, worksMonth string, entries []WorkEntry) string {
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
@@ -1014,7 +975,6 @@ func buildEmployeeStatsSheetXML(groupName, worksMonth string, entries []WorkEntr
 	b.WriteString(`</worksheet>`)
 	return b.String()
 }
-
 func buildProjectStatsSheetXML(project *Project, worksMonth string, entries []WorkEntry) string {
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
@@ -1147,14 +1107,12 @@ func buildProjectStatsSheetXML(project *Project, worksMonth string, entries []Wo
 	b.WriteString(`</worksheet>`)
 	return b.String()
 }
-
 type cell struct {
 	v        string
 	style    int
 	hasStyle bool
 	numeric  *float64
 }
-
 func writeRow(b *strings.Builder, rowNum int, cells []cell, style int, writeEmpty bool) {
 	fmt.Fprintf(b, `<row r="%d">`, rowNum)
 	for i, c := range cells {
@@ -1181,7 +1139,6 @@ func writeRow(b *strings.Builder, rowNum int, cells []cell, style int, writeEmpt
 	}
 	b.WriteString(`</row>`)
 }
-
 func columnLetter(n int) string {
 	var out []byte
 	for n > 0 {
@@ -1191,7 +1148,6 @@ func columnLetter(n int) string {
 	}
 	return string(out)
 }
-
 func xmlEscape(s string) string {
 	r := strings.NewReplacer(
 		"&", "&amp;",
@@ -1202,7 +1158,6 @@ func xmlEscape(s string) string {
 	)
 	return r.Replace(s)
 }
-
 func endTimeStr(start string, durationMinutes int64) string {
 	h, m, ok := parseHHMMToParts(start)
 	if !ok {
@@ -1212,24 +1167,13 @@ func endTimeStr(start string, durationMinutes int64) string {
 	total %= 24 * 60
 	return fmt.Sprintf("%02d:%02d", total/60, total%60)
 }
-
 const rootRelsXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
 </Relationships>`
-
 func (a *App) individualEmployeeStatsExportHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := sessionFromContext(r)
+	s, ok := exportAccess(w, r, true)
 	if !ok {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
-	}
-	if s.Role != RoleAdmin {
-		http.Error(w, "Forbidden", http.StatusForbidden)
-		return
-	}
-	if r.Method != http.MethodGet {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	idStr := strings.TrimSpace(r.URL.Query().Get("employee_id"))
@@ -1310,7 +1254,6 @@ func (a *App) individualEmployeeStatsExportHandler(w http.ResponseWriter, r *htt
 	}
 	a.auditOK(r, s.User, "export_individual_employee_stats", targetEmployee(emp.ID, emp.Login)+" scope="+scope)
 }
-
 func buildIndividualEmployeeStatsXLSX(groupName, empName string, sheets []sheetData) ([]byte, error) {
 	return packageXLSX(sheets,
 		buildWorkbookXMLMulti,
@@ -1319,7 +1262,6 @@ func buildIndividualEmployeeStatsXLSX(groupName, empName string, sheets []sheetD
 		},
 	)
 }
-
 func buildIndividualEmployeeStatsSheetXML(groupName, empName, worksMonth string, entries []WorkEntry) string {
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
@@ -1430,19 +1372,9 @@ func buildIndividualEmployeeStatsSheetXML(groupName, empName, worksMonth string,
 	b.WriteString(`</worksheet>`)
 	return b.String()
 }
-
 func (a *App) exportEmployeesCSVHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := sessionFromContext(r)
+	s, ok := exportAccess(w, r, true)
 	if !ok {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
-	}
-	if s.Role != RoleAdmin {
-		http.Error(w, "Forbidden", http.StatusForbidden)
-		return
-	}
-	if r.Method != http.MethodGet {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	employees, err := listEmployees(a.db, "last_name", "asc", 0, "")
@@ -1478,19 +1410,9 @@ func (a *App) exportEmployeesCSVHandler(w http.ResponseWriter, r *http.Request) 
 	}
 	a.auditOK(r, s.User, "export_employees_csv", "employees(count="+strconv.Itoa(len(employees))+")")
 }
-
 func (a *App) exportEmployeesXLSXHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := sessionFromContext(r)
+	s, ok := exportAccess(w, r, true)
 	if !ok {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
-	}
-	if s.Role != RoleAdmin {
-		http.Error(w, "Forbidden", http.StatusForbidden)
-		return
-	}
-	if r.Method != http.MethodGet {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	employees, err := listEmployees(a.db, "last_name", "asc", 0, "")
@@ -1512,7 +1434,6 @@ func (a *App) exportEmployeesXLSXHandler(w http.ResponseWriter, r *http.Request)
 	}
 	a.auditOK(r, s.User, "export_employees_xlsx", "employees(count="+strconv.Itoa(len(employees))+")")
 }
-
 func buildEmployeesXLSX(employees []Employee) ([]byte, error) {
 	buf := new(bytes.Buffer)
 	zw := zip.NewWriter(buf)
@@ -1541,7 +1462,6 @@ func buildEmployeesXLSX(employees []Employee) ([]byte, error) {
 	}
 	return buf.Bytes(), nil
 }
-
 func buildEmployeesWorkbookXML() string {
 	return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
@@ -1550,7 +1470,6 @@ func buildEmployeesWorkbookXML() string {
   </sheets>
 </workbook>`
 }
-
 func buildEmployeesSheetXML(employees []Employee) string {
 	maxLast := len([]rune("Фамилия"))
 	maxFirst := len([]rune("Имя"))
@@ -1617,19 +1536,9 @@ func buildEmployeesSheetXML(employees []Employee) string {
 	b.WriteString(`</worksheet>`)
 	return b.String()
 }
-
 func (a *App) exportGroupsCSVHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := sessionFromContext(r)
+	s, ok := exportAccess(w, r, true)
 	if !ok {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
-	}
-	if s.Role != RoleAdmin {
-		http.Error(w, "Forbidden", http.StatusForbidden)
-		return
-	}
-	if r.Method != http.MethodGet {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	groups, err := listGroups(a.db, "asc")
@@ -1663,19 +1572,9 @@ func (a *App) exportGroupsCSVHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	a.auditOK(r, s.User, "export_groups_csv", "groups(count="+strconv.Itoa(len(groups))+")")
 }
-
 func (a *App) exportGroupsXLSXHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := sessionFromContext(r)
+	s, ok := exportAccess(w, r, true)
 	if !ok {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
-	}
-	if s.Role != RoleAdmin {
-		http.Error(w, "Forbidden", http.StatusForbidden)
-		return
-	}
-	if r.Method != http.MethodGet {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	groups, err := listGroups(a.db, "asc")
@@ -1697,7 +1596,6 @@ func (a *App) exportGroupsXLSXHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	a.auditOK(r, s.User, "export_groups_xlsx", "groups(count="+strconv.Itoa(len(groups))+")")
 }
-
 func buildGroupsXLSX(groups []Group) ([]byte, error) {
 	buf := new(bytes.Buffer)
 	zw := zip.NewWriter(buf)
@@ -1726,7 +1624,6 @@ func buildGroupsXLSX(groups []Group) ([]byte, error) {
 	}
 	return buf.Bytes(), nil
 }
-
 func buildGroupsWorkbookXML() string {
 	return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
@@ -1735,7 +1632,6 @@ func buildGroupsWorkbookXML() string {
   </sheets>
 </workbook>`
 }
-
 func buildGroupsSheetXML(groups []Group) string {
 	maxName := len([]rune("Наименование"))
 	maxCount := len([]rune("Количество сотрудников"))
@@ -1777,19 +1673,9 @@ func buildGroupsSheetXML(groups []Group) string {
 	b.WriteString(`</worksheet>`)
 	return b.String()
 }
-
 func (a *App) exportProjectsCSVHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := sessionFromContext(r)
+	s, ok := exportAccess(w, r, true)
 	if !ok {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
-	}
-	if s.Role != RoleAdmin {
-		http.Error(w, "Forbidden", http.StatusForbidden)
-		return
-	}
-	if r.Method != http.MethodGet {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	projects, err := listProjects(a.db, "name", "asc", "")
@@ -1824,19 +1710,9 @@ func (a *App) exportProjectsCSVHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	a.auditOK(r, s.User, "export_projects_csv", "projects(count="+strconv.Itoa(len(projects))+")")
 }
-
 func (a *App) exportProjectsXLSXHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := sessionFromContext(r)
+	s, ok := exportAccess(w, r, true)
 	if !ok {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
-	}
-	if s.Role != RoleAdmin {
-		http.Error(w, "Forbidden", http.StatusForbidden)
-		return
-	}
-	if r.Method != http.MethodGet {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	projects, err := listProjects(a.db, "name", "asc", "")
@@ -1858,7 +1734,6 @@ func (a *App) exportProjectsXLSXHandler(w http.ResponseWriter, r *http.Request) 
 	}
 	a.auditOK(r, s.User, "export_projects_xlsx", "projects(count="+strconv.Itoa(len(projects))+")")
 }
-
 func buildProjectsXLSX(projects []Project) ([]byte, error) {
 	buf := new(bytes.Buffer)
 	zw := zip.NewWriter(buf)
@@ -1887,7 +1762,6 @@ func buildProjectsXLSX(projects []Project) ([]byte, error) {
 	}
 	return buf.Bytes(), nil
 }
-
 func buildProjectsWorkbookXML() string {
 	return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
@@ -1896,7 +1770,6 @@ func buildProjectsWorkbookXML() string {
   </sheets>
 </workbook>`
 }
-
 func buildProjectsSheetXML(projects []Project) string {
 	maxName := len([]rune("Наименование"))
 	maxCode := len([]rune("Кодовое обозначение (шифр)"))
@@ -1953,7 +1826,6 @@ func buildProjectsSheetXML(projects []Project) string {
 	b.WriteString(`</worksheet>`)
 	return b.String()
 }
-
 const stylesXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
   <numFmts count="2">
