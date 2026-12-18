@@ -84,9 +84,9 @@ func initDB(path string) (*sql.DB, error) {
 	created := os.IsNotExist(statErr)
 	dsn := path
 	if !strings.Contains(dsn, "?") {
-		dsn += "?_pragma=foreign_keys(1)"
+		dsn += "?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)"
 	} else {
-		dsn += "&_pragma=foreign_keys(1)"
+		dsn += "&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)"
 	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
@@ -140,6 +140,8 @@ func initDB(path string) (*sql.DB, error) {
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_work_entries_employee_date
 			ON work_entries(employee_id, work_date)`,
+		`CREATE INDEX IF NOT EXISTS idx_work_entries_project_id
+			ON work_entries(project_id)`,
 		`CREATE TABLE IF NOT EXISTS user_devices (
 			id          INTEGER PRIMARY KEY AUTOINCREMENT,
 			user_login  TEXT NOT NULL COLLATE NOCASE,
