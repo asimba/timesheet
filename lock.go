@@ -8,9 +8,16 @@ import (
 	"time"
 )
 
+type fileLocker interface {
+	TryLock() (bool, error)
+	Unlock() error
+	WriteFile(data []byte) error
+	Close() error
+}
+
 type lockFile struct {
-	path string
-	f    *os.File
+	path   string
+	locker fileLocker
 }
 
 func acquireLock(path string) (*lockFile, error) {
@@ -19,38 +26,44 @@ func acquireLock(path string) (*lockFile, error) {
 			return nil, fmt.Errorf("не удалось создать каталог для lock-файла %q: %w", path, err)
 		}
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	locker, err := newFileLocker(path)
 	if err != nil {
-		if os.IsExist(err) {
-			data, _ := os.ReadFile(path)
-			return nil, fmt.Errorf("lock-файл %q уже существует, вероятно, приложение уже запущено.\n"+
-				"Содержимое lock-файла:\n%s\n"+
-				"Если приложение не запущено (аварийное завершение), удалите файл вручную: rm %q",
-				path, string(data), path)
-		}
-		return nil, fmt.Errorf("не удалось создать lock-файл %q: %w", path, err)
+		return nil, fmt.Errorf("не удалось открыть lock-файл %q: %w", path, err)
+	}
+	locked, err := locker.TryLock()
+	if err != nil {
+		_ = locker.Close()
+		return nil, fmt.Errorf("не удалось заблокировать %q: %w", path, err)
+	}
+	if !locked {
+		data, _ := os.ReadFile(path)
+		_ = locker.Close()
+		return nil, fmt.Errorf("lock-файл %q уже заблокирован другим экземпляром приложения.\n"+
+			"Содержимое lock-файла:\n%s\n"+
+			"Если приложение не запущено (аварийное завершение), блокировка должна сняться автоматически; "+
+			"если файл всё же мешает — удалите его вручную: rm %q",
+			path, string(data), path)
 	}
 	content := fmt.Sprintf("pid=%d\nstarted=%s\nhost=%s\n",
 		os.Getpid(), time.Now().Format(time.RFC3339), hostnameOrUnknown())
-	if _, err := f.WriteString(content); err != nil {
-		f.Close()
-		os.Remove(path)
+	if err := locker.WriteFile([]byte(content)); err != nil {
+		_ = locker.Unlock()
+		_ = locker.Close()
 		return nil, fmt.Errorf("не удалось записать в lock-файл %q: %w", path, err)
 	}
-	if err := f.Sync(); err != nil {
-		log.Printf("lock-файл: Sync не удался: %v", err)
-	}
 	log.Printf("lock-файл создан: %s (pid=%d)", path, os.Getpid())
-	return &lockFile{path: path, f: f}, nil
+	return &lockFile{path: path, locker: locker}, nil
 }
 
 func (l *lockFile) Release() {
-	if l == nil {
+	if l == nil || l.locker == nil {
 		return
 	}
-	if l.f != nil {
-		_ = l.f.Close()
-		l.f = nil
+	if err := l.locker.Unlock(); err != nil {
+		log.Printf("lock-файл: не удалось снять блокировку %q: %v", l.path, err)
+	}
+	if err := l.locker.Close(); err != nil {
+		log.Printf("lock-файл: не удалось закрыть %q: %v", l.path, err)
 	}
 	if err := os.Remove(l.path); err != nil && !os.IsNotExist(err) {
 		log.Printf("lock-файл: не удалось удалить %q: %v", l.path, err)
