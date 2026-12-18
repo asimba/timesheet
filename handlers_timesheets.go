@@ -297,7 +297,7 @@ func (a *App) addWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 		idStr := strings.TrimSpace(r.FormValue("employee_id"))
 		id, err := strconv.ParseInt(idStr, 10, 64)
 		if err != nil || id <= 0 {
-			a.auditFailWorkEntry(r, s.User, "create", "work_entry(employee_id="+idStr+")", "invalid_employee_id")
+			a.auditFail(r, s.User, "create", "work_entry(employee_id="+idStr+")", "invalid_employee_id")
 			a.renderTimesheetsError(w, r, s, "Некорректный идентификатор сотрудника")
 			return
 		}
@@ -361,66 +361,66 @@ func (a *App) addWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if workDate == "" {
-		a.auditFailWorkEntry(r, s.User, "create", "work_entry", "empty_date")
+		a.auditFail(r, s.User, "create", "work_entry", "empty_date")
 		reRenderWithError("Укажите дату работ")
 		return
 	}
 	if !isWorkDateAllowed(workDate) {
-		a.auditFailWorkEntry(r, s.User, "create", "work_entry", "date_in_future")
+		a.auditFail(r, s.User, "create", "work_entry", "date_in_future")
 		reRenderWithError("Дата работ не может быть позже, чем на один день от текущей")
 		return
 	}
 	if !a.isEditableWorkDate(s.Role, workDate) {
-		a.auditFailWorkEntry(r, s.User, "create", "work_entry", "date_too_old")
+		a.auditFail(r, s.User, "create", "work_entry", "date_too_old")
 		reRenderWithError("Дата работ не может быть старше установленного срока (" +
 			strconv.Itoa(a.cfg.WorkEntriesEditDays) + " дн.)")
 		return
 	}
 	if startTime == "" {
-		a.auditFailWorkEntry(r, s.User, "create", "work_entry", "empty_start_time")
+		a.auditFail(r, s.User, "create", "work_entry", "empty_start_time")
 		reRenderWithError("Укажите время начала работ")
 		return
 	}
 	if projectIDStr == "" {
-		a.auditFailWorkEntry(r, s.User, "create", "work_entry", "empty_project")
+		a.auditFail(r, s.User, "create", "work_entry", "empty_project")
 		reRenderWithError("Выберите объект/проект")
 		return
 	}
 	if comment == "" {
-		a.auditFailWorkEntry(r, s.User, "create", "work_entry", "empty_comment")
+		a.auditFail(r, s.User, "create", "work_entry", "empty_comment")
 		reRenderWithError("Укажите вид работ")
 		return
 	}
 	if len([]rune(comment)) > 512 {
-		a.auditFailWorkEntry(r, s.User, "create", "work_entry", "comment_too_long")
+		a.auditFail(r, s.User, "create", "work_entry", "comment_too_long")
 		reRenderWithError("Вид работ не должен превышать 512 символов")
 		return
 	}
 	projectID, err := strconv.ParseInt(projectIDStr, 10, 64)
 	if err != nil || projectID <= 0 {
-		a.auditFailWorkEntry(r, s.User, "create", "work_entry", "invalid_project_id")
+		a.auditFail(r, s.User, "create", "work_entry", "invalid_project_id")
 		reRenderWithError("Некорректный объект/проект")
 		return
 	}
 	if _, err := getProject(a.db, projectID); err != nil {
-		a.auditFailWorkEntry(r, s.User, "create", "work_entry", "project_not_found")
+		a.auditFail(r, s.User, "create", "work_entry", "project_not_found")
 		reRenderWithError("Выбранный объект/проект не найден")
 		return
 	}
 	if _, err := getEmployee(a.db, employeeID); err != nil {
-		a.auditFailWorkEntry(r, s.User, "create", "work_entry", "employee_not_found")
+		a.auditFail(r, s.User, "create", "work_entry", "employee_not_found")
 		reRenderWithError("Сотрудник не найден")
 		return
 	}
 	dup, err := workEntryExistsAt(a.db, employeeID, 0, workDate, startTime)
 	if err != nil {
 		log.Printf("ошибка проверки дубликата записи: %v", err)
-		a.auditFailWorkEntryF(r, s.User, "create", "work_entry", "db_error: %v", err)
+		a.auditFailF(r, s.User, "create", "work_entry", "db_error: %v", err)
 		reRenderWithError("Не удалось проверить запись")
 		return
 	}
 	if dup {
-		a.auditFailWorkEntry(r, s.User, "create",
+		a.auditFail(r, s.User, "create",
 			"work_entry(employee_id="+strconv.FormatInt(employeeID, 10)+
 				", date="+workDate+", start="+startTime+")",
 			"duplicate_start_time")
@@ -430,14 +430,14 @@ func (a *App) addWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 	prev, next, err := getPrevAndNextWorkEntries(a.db, employeeID, 0, workDate, startTime)
 	if err != nil {
 		log.Printf("ошибка чтения соседних записей табеля: %v", err)
-		a.auditFailWorkEntryF(r, s.User, "create", "work_entry", "db_error: %v", err)
+		a.auditFailF(r, s.User, "create", "work_entry", "db_error: %v", err)
 		reRenderWithError("Не удалось проверить соседние записи")
 		return
 	}
 	if prev != nil {
 		if workDate < prev.WorkDate ||
 			(workDate == prev.WorkDate && startTime < prev.StartTime) {
-			a.auditFailWorkEntry(r, s.User, "create",
+			a.auditFail(r, s.User, "create",
 				"work_entry(employee_id="+strconv.FormatInt(employeeID, 10)+
 					", date="+workDate+", start="+startTime+")",
 				"before_previous")
@@ -449,7 +449,7 @@ func (a *App) addWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 	if next != nil {
 		if workDate > next.WorkDate ||
 			(workDate == next.WorkDate && startTime > next.StartTime) {
-			a.auditFailWorkEntry(r, s.User, "create",
+			a.auditFail(r, s.User, "create",
 				"work_entry(employee_id="+strconv.FormatInt(employeeID, 10)+
 					", date="+workDate+", start="+startTime+")",
 				"after_next")
@@ -460,7 +460,7 @@ func (a *App) addWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	durationMinutes, errMsg := computeDurationMinutes(startTime, mode, endTime, durHStr, durMStr)
 	if errMsg != "" {
-		a.auditFailWorkEntry(r, s.User, "create", "work_entry", "invalid_duration")
+		a.auditFail(r, s.User, "create", "work_entry", "invalid_duration")
 		reRenderWithError(errMsg)
 		return
 	}
@@ -471,7 +471,7 @@ func (a *App) addWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 		if ok {
 			prevEndMin := prevStartMin + int(prev.DurationMinutes)
 			if newStartMin < prevEndMin {
-				a.auditFailWorkEntry(r, s.User, "create",
+				a.auditFail(r, s.User, "create",
 					"work_entry(employee_id="+strconv.FormatInt(employeeID, 10)+
 						", date="+workDate+", start="+startTime+")",
 					"overlaps_previous")
@@ -485,7 +485,7 @@ func (a *App) addWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 	if next != nil && workDate == next.WorkDate {
 		nextStartMin, ok := parseHHMM(next.StartTime)
 		if ok && newEndMin > nextStartMin {
-			a.auditFailWorkEntry(r, s.User, "create",
+			a.auditFail(r, s.User, "create",
 				"work_entry(employee_id="+strconv.FormatInt(employeeID, 10)+
 					", date="+workDate+", start="+startTime+")",
 				"overlaps_next")
@@ -505,12 +505,12 @@ func (a *App) addWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 	id, err := addWorkEntry(a.db, entry)
 	if err != nil {
 		if errors.Is(err, errWorkEntryInvalidRef) {
-			a.auditFailWorkEntry(r, s.User, "create", "work_entry", "invalid_ref")
+			a.auditFail(r, s.User, "create", "work_entry", "invalid_ref")
 			reRenderWithError("Некорректная ссылка на сотрудника или проект")
 			return
 		}
 		log.Printf("ошибка вставки записи табеля: %v", err)
-		a.auditFailWorkEntryF(r, s.User, "create", "work_entry", "db_error: %v", err)
+		a.auditFailF(r, s.User, "create", "work_entry", "db_error: %v", err)
 		reRenderWithError("Не удалось сохранить запись")
 		return
 	}
@@ -554,7 +554,7 @@ func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !a.isEditableWorkDate(s.Role, existing.WorkDate) {
-		a.auditFailWorkEntry(r, s.User, "update", targetWorkEntry(existing), "record_locked")
+		a.auditFail(r, s.User, "update", targetWorkEntry(existing), "record_locked")
 		a.renderTimesheetsError(w, r, s, "Запись старше установленного срока нельзя редактировать")
 		return
 	}
@@ -615,61 +615,61 @@ func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if workDate == "" {
-		a.auditFailWorkEntry(r, s.User, "update", "work_entry(id="+idStr+")", "empty_date")
+		a.auditFail(r, s.User, "update", "work_entry(id="+idStr+")", "empty_date")
 		reRenderWithError("Укажите дату работ")
 		return
 	}
 	if !isWorkDateAllowed(workDate) {
-		a.auditFailWorkEntry(r, s.User, "update", "work_entry(id="+idStr+")", "date_in_future")
+		a.auditFail(r, s.User, "update", "work_entry(id="+idStr+")", "date_in_future")
 		reRenderWithError("Дата работ не может быть позже, чем на один день от текущей")
 		return
 	}
 	if !a.isEditableWorkDate(s.Role, workDate) {
-		a.auditFailWorkEntry(r, s.User, "update", "work_entry(id="+idStr+")", "new_date_too_old")
+		a.auditFail(r, s.User, "update", "work_entry(id="+idStr+")", "new_date_too_old")
 		reRenderWithError("Дата работ не может быть старше установленного срока (" +
 			strconv.Itoa(a.cfg.WorkEntriesEditDays) + " дн.)")
 		return
 	}
 	if startTime == "" {
-		a.auditFailWorkEntry(r, s.User, "update", "work_entry(id="+idStr+")", "empty_start_time")
+		a.auditFail(r, s.User, "update", "work_entry(id="+idStr+")", "empty_start_time")
 		reRenderWithError("Укажите время начала работ")
 		return
 	}
 	if projectIDStr == "" {
-		a.auditFailWorkEntry(r, s.User, "update", "work_entry(id="+idStr+")", "empty_project")
+		a.auditFail(r, s.User, "update", "work_entry(id="+idStr+")", "empty_project")
 		reRenderWithError("Выберите объект/проект")
 		return
 	}
 	if comment == "" {
-		a.auditFailWorkEntry(r, s.User, "update", "work_entry(id="+idStr+")", "empty_comment")
+		a.auditFail(r, s.User, "update", "work_entry(id="+idStr+")", "empty_comment")
 		reRenderWithError("Укажите вид работ")
 		return
 	}
 	if len([]rune(comment)) > 512 {
-		a.auditFailWorkEntry(r, s.User, "update", "work_entry(id="+idStr+")", "comment_too_long")
+		a.auditFail(r, s.User, "update", "work_entry(id="+idStr+")", "comment_too_long")
 		reRenderWithError("Вид работ не должен превышать 512 символов")
 		return
 	}
 	projectID, err := strconv.ParseInt(projectIDStr, 10, 64)
 	if err != nil || projectID <= 0 {
-		a.auditFailWorkEntry(r, s.User, "update", "work_entry(id="+idStr+")", "invalid_project_id")
+		a.auditFail(r, s.User, "update", "work_entry(id="+idStr+")", "invalid_project_id")
 		reRenderWithError("Некорректный объект/проект")
 		return
 	}
 	if _, err := getProject(a.db, projectID); err != nil {
-		a.auditFailWorkEntry(r, s.User, "update", "work_entry(id="+idStr+")", "project_not_found")
+		a.auditFail(r, s.User, "update", "work_entry(id="+idStr+")", "project_not_found")
 		reRenderWithError("Выбранный объект/проект не найден")
 		return
 	}
 	dup, err := workEntryExistsAt(a.db, existing.EmployeeID, id, workDate, startTime)
 	if err != nil {
 		log.Printf("ошибка проверки дубликата записи: %v", err)
-		a.auditFailWorkEntryF(r, s.User, "update", "work_entry(id="+idStr+")", "db_error: %v", err)
+		a.auditFailF(r, s.User, "update", "work_entry(id="+idStr+")", "db_error: %v", err)
 		reRenderWithError("Не удалось проверить запись")
 		return
 	}
 	if dup {
-		a.auditFailWorkEntry(r, s.User, "update",
+		a.auditFail(r, s.User, "update",
 			"work_entry(id="+idStr+", employee_id="+strconv.FormatInt(existing.EmployeeID, 10)+
 				", date="+workDate+", start="+startTime+")",
 			"duplicate_start_time")
@@ -679,7 +679,7 @@ func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 	prev, next, err := getPrevAndNextWorkEntries(a.db, existing.EmployeeID, id, workDate, startTime)
 	if err != nil {
 		log.Printf("ошибка чтения соседних записей табеля: %v", err)
-		a.auditFailWorkEntryF(r, s.User, "update", "work_entry(id="+idStr+")", "db_error: %v", err)
+		a.auditFailF(r, s.User, "update", "work_entry(id="+idStr+")", "db_error: %v", err)
 		reRenderWithError("Не удалось проверить соседние записи")
 		return
 	}
@@ -687,7 +687,7 @@ func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 	if prev != nil {
 		prevKey := prev.WorkDate + " " + prev.StartTime
 		if newKey <= prevKey {
-			a.auditFailWorkEntry(r, s.User, "update", "work_entry(id="+idStr+")", "before_previous")
+			a.auditFail(r, s.User, "update", "work_entry(id="+idStr+")", "before_previous")
 			reRenderWithError("Дата и время записи должны быть позже предыдущей записи (" +
 				prev.WorkDate + " " + prev.StartTime + ")")
 			return
@@ -696,7 +696,7 @@ func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 	if next != nil {
 		nextKey := next.WorkDate + " " + next.StartTime
 		if newKey >= nextKey {
-			a.auditFailWorkEntry(r, s.User, "update", "work_entry(id="+idStr+")", "after_next")
+			a.auditFail(r, s.User, "update", "work_entry(id="+idStr+")", "after_next")
 			reRenderWithError("Дата и время записи должны быть раньше следующей записи (" +
 				next.WorkDate + " " + next.StartTime + ")")
 			return
@@ -704,7 +704,7 @@ func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	durationMinutes, errMsg := computeDurationMinutes(startTime, mode, endTime, durHStr, durMStr)
 	if errMsg != "" {
-		a.auditFailWorkEntry(r, s.User, "update", "work_entry(id="+idStr+")", "invalid_duration")
+		a.auditFail(r, s.User, "update", "work_entry(id="+idStr+")", "invalid_duration")
 		reRenderWithError(errMsg)
 		return
 	}
@@ -715,7 +715,7 @@ func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 		if ok {
 			prevEndMin := prevStartMin + int(prev.DurationMinutes)
 			if newStartMin < prevEndMin {
-				a.auditFailWorkEntry(r, s.User, "update", "work_entry(id="+idStr+")", "overlaps_previous")
+				a.auditFail(r, s.User, "update", "work_entry(id="+idStr+")", "overlaps_previous")
 				reRenderWithError("Запись пересекается по времени с предыдущей (" +
 					prev.WorkDate + " " + prev.StartTime + ", длительность " +
 					strconv.FormatInt(prev.DurationMinutes, 10) + " мин.)")
@@ -726,7 +726,7 @@ func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 	if next != nil && workDate == next.WorkDate {
 		nextStartMin, ok := parseHHMM(next.StartTime)
 		if ok && newEndMin > nextStartMin {
-			a.auditFailWorkEntry(r, s.User, "update", "work_entry(id="+idStr+")", "overlaps_next")
+			a.auditFail(r, s.User, "update", "work_entry(id="+idStr+")", "overlaps_next")
 			reRenderWithError("Запись пересекается по времени со следующей (" +
 				next.WorkDate + " " + next.StartTime + ")")
 			return
@@ -744,7 +744,7 @@ func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 	err = updateWorkEntry(a.db, entry)
 	if err != nil {
 		if errors.Is(err, errWorkEntryInvalidRef) {
-			a.auditFailWorkEntry(r, s.User, "update", "work_entry(id="+idStr+")", "invalid_ref")
+			a.auditFail(r, s.User, "update", "work_entry(id="+idStr+")", "invalid_ref")
 			reRenderWithError("Некорректная ссылка на проект")
 			return
 		}
@@ -753,7 +753,7 @@ func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		log.Printf("ошибка обновления записи табеля: %v", err)
-		a.auditFailWorkEntryF(r, s.User, "update", "work_entry(id="+idStr+")", "db_error: %v", err)
+		a.auditFailF(r, s.User, "update", "work_entry(id="+idStr+")", "db_error: %v", err)
 		reRenderWithError("Не удалось сохранить изменения")
 		return
 	}
@@ -797,7 +797,7 @@ func (a *App) deleteWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !a.isEditableWorkDate(s.Role, existing.WorkDate) {
-		a.auditFailWorkEntry(r, s.User, "delete", targetWorkEntry(existing), "record_locked")
+		a.auditFail(r, s.User, "delete", targetWorkEntry(existing), "record_locked")
 		a.renderTimesheetsError(w, r, s, "Запись старше установленного срока нельзя удалить")
 		return
 	}

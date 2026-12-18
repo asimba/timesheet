@@ -131,14 +131,3 @@ func (a *App) auditOKWorkEntry(r *http.Request, user, action string, id, employe
 		a.clientIP(r), sanitizeLogValue(user), sanitizeLogValue(action), id, employeeID, projectID,
 		sanitizeLogValue(workDate), sanitizeLogValue(startTime), duration)
 }
-
-func (a *App) auditFailWorkEntry(r *http.Request, user, action, target, reason string) {
-	log.Printf("[AUDIT] ip=%s user=%s action=%s target=%s result=fail reason=%s",
-		a.clientIP(r), sanitizeLogValue(user), sanitizeLogValue(action), sanitizeLogValue(target), sanitizeLogValue(reason))
-}
-
-func (a *App) auditFailWorkEntryF(r *http.Request, user, action, target, format string, args ...any) {
-	log.Printf("[AUDIT] ip=%s user=%s action=%s target=%s result=fail reason=%s",
-		a.clientIP(r), sanitizeLogValue(user), sanitizeLogValue(action), sanitizeLogValue(target),
-		sanitizeLogValue(fmt.Sprintf(format, args...)))
-}
