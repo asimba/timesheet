@@ -2,8 +2,9 @@ package main
 
 import (
 	"embed"
-	"fmt"
 	"html/template"
+	"net/url"
+	"strconv"
 	"time"
 )
 
@@ -21,20 +22,12 @@ var baseTemplateFuncs = template.FuncMap{
 		}
 		return (page-1)*perPage + i + 1
 	},
-	"endTime": func(start string, durationMinutes int64) string {
-		h, m, ok := parseHHMMToParts(start)
-		if !ok {
-			return ""
-		}
-		total := h*60 + m + int(durationMinutes)
-		total %= 24 * 60
-		return fmt.Sprintf("%02d:%02d", total/60, total%60)
-	},
+	"endTime": endTimeStr,
 	"durationHHMM": func(minutes int64) string {
 		if minutes < 0 {
 			minutes = 0
 		}
-		return fmt.Sprintf("%02d:%02d", minutes/60, minutes%60)
+		return formatHHMM(int(minutes))
 	},
 	"maxWorkDate": func() string {
 		return time.Now().AddDate(0, 0, 1).Format("2006-01-02")
@@ -59,17 +52,123 @@ var baseTemplateFuncs = template.FuncMap{
 		}
 		return out
 	},
+	"toggleDir": func(dir string) string {
+		if dir == "asc" {
+			return "desc"
+		}
+		return "asc"
+	},
+	"sortDir": func(currentSort, currentDir, field string) string {
+		if currentSort == field && currentDir == "asc" {
+			return "desc"
+		}
+		return "asc"
+	},
+	"configQuery": configQuery,
 }
 
-func parseHHMMToParts(s string) (int, int, bool) {
-	var h, m int
-	if _, err := fmt.Sscanf(s, "%d:%d", &h, &m); err != nil {
-		return 0, 0, false
+type configQueryParams struct {
+	GroupsDir        string
+	GroupsPage       int
+	ProjectsSort     string
+	ProjectsDir      string
+	ProjectsPage     int
+	ProjectsSearch   string
+	EmployeesSort    string
+	EmployeesDir     string
+	EmployeesPage    int
+	EmployeesGroupID int64
+	EmployeesSearch  string
+}
+
+func configQueryFromData(d *ConfigPageData) configQueryParams {
+	return configQueryParams{
+		GroupsDir:        d.GroupsDir,
+		GroupsPage:       d.GroupsPage,
+		ProjectsSort:     d.ProjectsSort,
+		ProjectsDir:      d.ProjectsDir,
+		ProjectsPage:     d.ProjectsPage,
+		ProjectsSearch:   d.ProjectsSearch,
+		EmployeesSort:    d.EmployeesSort,
+		EmployeesDir:     d.EmployeesDir,
+		EmployeesPage:    d.EmployeesPage,
+		EmployeesGroupID: d.EmployeesGroupID,
+		EmployeesSearch:  d.EmployeesSearch,
 	}
-	if h < 0 || h > 23 || m < 0 || m > 59 {
-		return 0, 0, false
+}
+
+func (p configQueryParams) values() url.Values {
+	v := url.Values{}
+	v.Set("groups_dir", p.GroupsDir)
+	v.Set("groups_page", strconv.Itoa(p.GroupsPage))
+	v.Set("projects_sort", p.ProjectsSort)
+	v.Set("projects_dir", p.ProjectsDir)
+	v.Set("projects_page", strconv.Itoa(p.ProjectsPage))
+	v.Set("projects_search", p.ProjectsSearch)
+	v.Set("employees_sort", p.EmployeesSort)
+	v.Set("employees_dir", p.EmployeesDir)
+	v.Set("employees_page", strconv.Itoa(p.EmployeesPage))
+	v.Set("employees_group_id", strconv.FormatInt(p.EmployeesGroupID, 10))
+	v.Set("employees_search", p.EmployeesSearch)
+	return v
+}
+
+func configQuery(data *ConfigPageData, overrides ...any) template.URL {
+	p := configQueryFromData(data)
+	for i := 0; i+1 < len(overrides); i += 2 {
+		key, _ := overrides[i].(string)
+		switch key {
+		case "groups_dir":
+			p.GroupsDir, _ = overrides[i+1].(string)
+		case "groups_page":
+			p.GroupsPage = toInt(overrides[i+1])
+		case "projects_sort":
+			p.ProjectsSort, _ = overrides[i+1].(string)
+		case "projects_dir":
+			p.ProjectsDir, _ = overrides[i+1].(string)
+		case "projects_page":
+			p.ProjectsPage = toInt(overrides[i+1])
+		case "projects_search":
+			p.ProjectsSearch, _ = overrides[i+1].(string)
+		case "employees_sort":
+			p.EmployeesSort, _ = overrides[i+1].(string)
+		case "employees_dir":
+			p.EmployeesDir, _ = overrides[i+1].(string)
+		case "employees_page":
+			p.EmployeesPage = toInt(overrides[i+1])
+		case "employees_group_id":
+			p.EmployeesGroupID = toInt64(overrides[i+1])
+		case "employees_search":
+			p.EmployeesSearch, _ = overrides[i+1].(string)
+		}
 	}
-	return h, m, true
+	return template.URL(p.values().Encode())
+}
+
+func toInt(v any) int {
+	switch x := v.(type) {
+	case int:
+		return x
+	case int64:
+		return int(x)
+	case string:
+		n, _ := strconv.Atoi(x)
+		return n
+	}
+	return 0
+}
+
+func toInt64(v any) int64 {
+	switch x := v.(type) {
+	case int:
+		return int64(x)
+	case int64:
+		return x
+	case string:
+		n, _ := strconv.ParseInt(x, 10, 64)
+		return n
+	}
+	return 0
 }
 
 type Templates struct {
@@ -201,8 +300,6 @@ type TimesheetsData struct {
 	EditWorkDurationH string
 	EditWorkDurationM string
 	EditWorkMode      string
-
-	ExportMode string
 
 	CSRFToken string
 }

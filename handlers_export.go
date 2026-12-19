@@ -1158,15 +1158,6 @@ func xmlEscape(s string) string {
 	)
 	return r.Replace(s)
 }
-func endTimeStr(start string, durationMinutes int64) string {
-	h, m, ok := parseHHMMToParts(start)
-	if !ok {
-		return ""
-	}
-	total := h*60 + m + int(durationMinutes)
-	total %= 24 * 60
-	return fmt.Sprintf("%02d:%02d", total/60, total%60)
-}
 const rootRelsXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>

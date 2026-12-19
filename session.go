@@ -130,13 +130,15 @@ func (a *App) currentSession(w http.ResponseWriter, r *http.Request, maxAge int)
 		if s.IP != "" && a.clientIP(r) != s.IP {
 			delete(sessions, c.Value)
 			sessionsMu.Unlock()
-			log.Printf("[AUDIT] ip=%s user=%s action=extend_session target=session result=fail reason=ip_changed", a.clientIP(r), s.User)
+			log.Printf("[AUDIT] ip=%s user=%s action=extend_session target=session result=fail reason=ip_changed",
+				sanitizeLogValue(a.clientIP(r)), sanitizeLogValue(s.User))
 			return Session{}, false
 		}
 		if s.UserAgent != "" && r.UserAgent() != s.UserAgent {
 			delete(sessions, c.Value)
 			sessionsMu.Unlock()
-			log.Printf("[AUDIT] ip=%s user=%s action=extend_session target=session result=fail reason=ua_changed", a.clientIP(r), s.User)
+			log.Printf("[AUDIT] ip=%s user=%s action=extend_session target=session result=fail reason=ua_changed",
+				sanitizeLogValue(a.clientIP(r)), sanitizeLogValue(s.User))
 			return Session{}, false
 		}
 		now := time.Now()
@@ -145,7 +147,8 @@ func (a *App) currentSession(w http.ResponseWriter, r *http.Request, maxAge int)
 		sessions[c.Value] = s
 		sessionsMu.Unlock()
 		if shouldAudit {
-			log.Printf("[AUDIT] ip=%s user=%s action=extend_session target=session result=ok", a.clientIP(r), s.User)
+			log.Printf("[AUDIT] ip=%s user=%s action=extend_session target=session result=ok",
+				sanitizeLogValue(a.clientIP(r)), sanitizeLogValue(s.User))
 		}
 		http.SetCookie(w, &http.Cookie{
 			Name:     "session",

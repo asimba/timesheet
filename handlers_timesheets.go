@@ -16,6 +16,66 @@ var monthsRU = []string{
 	"Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь",
 }
 
+type worksMonthData struct {
+	projects        []Project
+	projectKeywords map[int64]string
+	entries         []WorkEntry
+	months          []string
+	prevMonth       string
+	nextMonth       string
+	canPrev         bool
+	canNext         bool
+	month           string
+	monthLabel      string
+}
+
+func (a *App) loadWorksMonthData(employeeID int64, month string) (*worksMonthData, error) {
+	projects, err := listProjects(a.db, "name", "asc", "")
+	if err != nil {
+		return nil, err
+	}
+	kw := make(map[int64]string, len(projects))
+	for _, p := range projects {
+		if p.Keyword != "" {
+			kw[p.ID] = p.Keyword
+		}
+	}
+	out := &worksMonthData{
+		projects:        projects,
+		projectKeywords: kw,
+		month:           month,
+		monthLabel:      monthLabel(month),
+	}
+	if employeeID <= 0 {
+		return out, nil
+	}
+	months, err := listWorkEntryMonths(a.db, employeeID)
+	if err != nil {
+		return nil, err
+	}
+	out.months = months
+	for i := len(months) - 1; i >= 0; i-- {
+		if months[i] < month {
+			out.prevMonth = months[i]
+			out.canPrev = true
+			break
+		}
+	}
+	for i := 0; i < len(months); i++ {
+		if months[i] > month {
+			out.nextMonth = months[i]
+			out.canNext = true
+			break
+		}
+	}
+	entries, err := listWorkEntriesByMonth(a.db, employeeID, month)
+	if err != nil {
+		return nil, err
+	}
+	out.entries = entries
+	return out, nil
+}
+
 func (a *App) timesheetsHandler(w http.ResponseWriter, r *http.Request) {
 	s, ok := sessionFromContext(r)
 	if !ok {
@@ -127,18 +187,6 @@ func monthLabel(month string) string {
 }
 
 func (a *App) fillTimesheetsMonthData(data *TimesheetsData, actor, month string) {
-	projects, err := listProjects(a.db, "name", "asc", "")
-	if err != nil {
-		log.Printf("ошибка чтения проектов: %v", err)
-		return
-	}
-	data.Projects = projects
-	data.ProjectKeywords = make(map[int64]string, len(projects))
-	for _, p := range projects {
-		if p.Keyword != "" {
-			data.ProjectKeywords[p.ID] = p.Keyword
-		}
-	}
 	data.WorksMonth = month
 	data.WorksMonthLabel = monthLabel(month)
 	data.WorksCanPrev = false
@@ -149,31 +197,18 @@ func (a *App) fillTimesheetsMonthData(data *TimesheetsData, actor, month string)
 		_ = actor
 		return
 	}
-	months, err := listWorkEntryMonths(a.db, data.ViewedEmployeeID)
+	md, err := a.loadWorksMonthData(data.ViewedEmployeeID, month)
 	if err != nil {
-		log.Printf("ошибка чтения списка месяцев табеля: %v", err)
+		log.Printf("ошибка загрузки данных табеля за %s: %v", month, err)
 		return
 	}
-	for i := len(months) - 1; i >= 0; i-- {
-		if months[i] < month {
-			data.WorksPrevMonth = months[i]
-			data.WorksCanPrev = true
-			break
-		}
-	}
-	for i := 0; i < len(months); i++ {
-		if months[i] > month {
-			data.WorksNextMonth = months[i]
-			data.WorksCanNext = true
-			break
-		}
-	}
-	entries, err := listWorkEntriesByMonth(a.db, data.ViewedEmployeeID, month)
-	if err != nil {
-		log.Printf("ошибка чтения записей табеля за %s: %v", month, err)
-		return
-	}
-	data.WorkEntries = entries
+	data.Projects = md.projects
+	data.ProjectKeywords = md.projectKeywords
+	data.WorksPrevMonth = md.prevMonth
+	data.WorksNextMonth = md.nextMonth
+	data.WorksCanPrev = md.canPrev
+	data.WorksCanNext = md.canNext
+	data.WorkEntries = md.entries
 	_ = actor
 }
 
@@ -192,47 +227,11 @@ func (a *App) writeWorksPartial(w http.ResponseWriter, r *http.Request, s Sessio
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
-	entries, err := listWorkEntriesByMonth(a.db, employeeID, worksMonth)
+	md, err := a.loadWorksMonthData(employeeID, worksMonth)
 	if err != nil {
-		log.Printf("ошибка чтения записей табеля: %v", err)
+		log.Printf("ошибка загрузки данных табеля: %v", err)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return
-	}
-	months, err := listWorkEntryMonths(a.db, employeeID)
-	if err != nil {
-		log.Printf("ошибка чтения списка месяцев табеля: %v", err)
-		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
-		return
-	}
-	projects, err := listProjects(a.db, "name", "asc", "")
-	if err != nil {
-		log.Printf("ошибка чтения проектов: %v", err)
-		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
-		return
-	}
-	kw := make(map[int64]string, len(projects))
-	for _, p := range projects {
-		if p.Keyword != "" {
-			kw[p.ID] = p.Keyword
-		}
-	}
-	prevMonth := ""
-	canPrev := false
-	nextMonth := ""
-	canNext := false
-	for i := len(months) - 1; i >= 0; i-- {
-		if months[i] < worksMonth {
-			prevMonth = months[i]
-			canPrev = true
-			break
-		}
-	}
-	for i := 0; i < len(months); i++ {
-		if months[i] > worksMonth {
-			nextMonth = months[i]
-			canNext = true
-			break
-		}
 	}
 	type workJSON struct {
 		ID              int64  `json:"id"`
@@ -257,20 +256,20 @@ func (a *App) writeWorksPartial(w http.ResponseWriter, r *http.Request, s Sessio
 		CanNext    bool       `json:"works_can_next"`
 		EmployeeID int64      `json:"employee_id"`
 	}{
-		Works:      make([]workJSON, 0, len(entries)),
+		Works:      make([]workJSON, 0, len(md.entries)),
 		Month:      worksMonth,
-		MonthLabel: monthLabel(worksMonth),
-		PrevMonth:  prevMonth,
-		NextMonth:  nextMonth,
-		CanPrev:    canPrev,
-		CanNext:    canNext,
+		MonthLabel: md.monthLabel,
+		PrevMonth:  md.prevMonth,
+		NextMonth:  md.nextMonth,
+		CanPrev:    md.canPrev,
+		CanNext:    md.canNext,
 		EmployeeID: employeeID,
 	}
-	for _, e := range entries {
+	for _, e := range md.entries {
 		resp.Works = append(resp.Works, workJSON{
 			ID: e.ID, EmployeeID: e.EmployeeID, EmployeeLogin: e.EmployeeLogin,
 			ProjectID: e.ProjectID, ProjectName: e.ProjectName, ProjectCode: e.ProjectCode,
-			ProjectKeyword: kw[e.ProjectID],
+			ProjectKeyword: md.projectKeywords[e.ProjectID],
 			WorkDate: e.WorkDate, StartTime: e.StartTime,
 			DurationMinutes: e.DurationMinutes, Comment: e.Comment,
 		})
@@ -914,22 +913,6 @@ func computeDurationMinutes(startTime, mode, endTime, durHStr, durMStr string) (
 		return 0, "Время начала работ плюс длительность не должно переходить через полночь"
 	}
 	return duration, ""
-}
-
-func parseHHMM(s string) (int, bool) {
-	parts := strings.SplitN(s, ":", 2)
-	if len(parts) != 2 {
-		return 0, false
-	}
-	h, err1 := strconv.Atoi(parts[0])
-	m, err2 := strconv.Atoi(parts[1])
-	if err1 != nil || err2 != nil {
-		return 0, false
-	}
-	if h < 0 || h > 23 || m < 0 || m > 59 {
-		return 0, false
-	}
-	return h*60 + m, true
 }
 
 func formatFullName(last, first, middle string) string {

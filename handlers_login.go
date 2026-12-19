@@ -140,30 +140,42 @@ func (a *App) loginHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, admin := range a.cfg.Admins {
-		if username == admin.User && constantTimeEqual(password, admin.Password) {
-			if err := a.setSession(w, r, Session{User: admin.User, Role: RoleAdmin}, a.cfg.SessionTTLMinutes*60); err != nil {
-				log.Printf("не удалось создать сессию: %v", err)
-				http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+		if username == admin.User {
+			if constantTimeEqual(password, admin.Password) {
+				if err := a.setSession(w, r, Session{User: admin.User, Role: RoleAdmin}, a.cfg.SessionTTLMinutes*60); err != nil {
+					log.Printf("не удалось создать сессию: %v", err)
+					http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+					return
+				}
+				deviceID, err := getOrCreateDeviceID(w, r)
+				if err != nil {
+					log.Printf("не удалось создать device_id: %v", err)
+				} else {
+					prevOwner, ownerErr := getUserDeviceOwner(a.db, deviceID)
+					if ownerErr != nil {
+						log.Printf("не удалось прочитать владельца device_id: %v", ownerErr)
+					}
+					if err := rememberUserDevice(a.db, admin.User, deviceID); err != nil {
+						log.Printf("не удалось запомнить устройство: %v", err)
+					} else if ownerErr == nil && prevOwner != "" && prevOwner != admin.User {
+						a.auditOK(r, admin.User, "device_rebind",
+							"device_id="+deviceID+" prev_owner="+prevOwner)
+					}
+				}
+				a.login.Reset(ip, username)
+				a.auditOK(r, admin.User, "login", "session role=admin")
+				http.Redirect(w, r, "/config", http.StatusSeeOther)
 				return
 			}
-			deviceID, err := getOrCreateDeviceID(w, r)
-			if err != nil {
-				log.Printf("не удалось создать device_id: %v", err)
-			} else {
-				prevOwner, ownerErr := getUserDeviceOwner(a.db, deviceID)
-				if ownerErr != nil {
-					log.Printf("не удалось прочитать владельца device_id: %v", ownerErr)
-				}
-				if err := rememberUserDevice(a.db, admin.User, deviceID); err != nil {
-					log.Printf("не удалось запомнить устройство: %v", err)
-				} else if ownerErr == nil && prevOwner != "" && prevOwner != admin.User {
-					a.auditOK(r, admin.User, "device_rebind",
-						"device_id="+deviceID+" prev_owner="+prevOwner)
-				}
-			}
-			a.login.Reset(ip, username)
-			a.auditOK(r, admin.User, "login", "session role=admin")
-			http.Redirect(w, r, "/config", http.StatusSeeOther)
+			a.login.RecordFailure(ip, username)
+			a.auditFail(r, username, "login", "session", "invalid_credentials")
+			csrfToken, _ := a.ensureLoginCSRFCookie(w, r)
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			a.tmpl.Login.Execute(w, LoginData{
+				Error:               "Неверное имя пользователя или пароль",
+				WorkEntriesEditDays: a.cfg.WorkEntriesEditDays,
+				CSRFToken:           csrfToken,
+			})
 			return
 		}
 	}

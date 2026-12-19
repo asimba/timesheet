@@ -65,7 +65,7 @@ hidden></div>
 <th>№</th>
 <th>
 <a class="sort-toggle"
-href="/config?groups_dir={{if eq .GroupsDir "asc"}}desc{{else}}asc{{end}}&groups_page=1&projects_sort={{.ProjectsSort}}&projects_dir={{.ProjectsDir}}&projects_page={{.ProjectsPage}}&projects_search={{.ProjectsSearch}}&employees_sort={{.EmployeesSort}}&employees_dir={{.EmployeesDir}}&employees_page={{.EmployeesPage}}&employees_group_id={{.EmployeesGroupID}}&employees_search={{.EmployeesSearch}}"
+href="/config?{{configQuery . "groups_dir" (toggleDir .GroupsDir) "groups_page" 1}}"
 data-ajax-sort="groups"
 data-field="groups_dir"
 title="Сортировка по наименованию">
@@ -80,7 +80,7 @@ title="Сортировка по наименованию">
 <tr>
 <td class="id-col">{{globalIndex $.GroupsPage $i 10}}</td>
 <td>
-<a class="name-link" href="/config?employees_group_id={{$g.ID}}&employees_sort={{$.EmployeesSort}}&employees_dir={{$.EmployeesDir}}&employees_page=1&employees_search={{$.EmployeesSearch}}#employees">{{$g.Name}}</a>
+<a class="name-link" href="/config?{{configQuery $ "employees_group_id" $g.ID "employees_page" 1}}#employees">{{$g.Name}}</a>
 {{if $g.EmployeeCount}}<span class="group-count" title="Количество сотрудников в группе/отделе">({{$g.EmployeeCount}})</span>{{end}}
 </td>
 <td class="actions-col">
@@ -99,7 +99,7 @@ data-name="{{$g.Name}}"
 title="Изменить" aria-label="Изменить">
 <svg class="icon"><use href="/static/icons.svg#icon-edit"/></svg>
 </button>
-<form method="POST" action="/groups/delete?groups_dir={{$.GroupsDir}}&groups_page={{$.GroupsPage}}&projects_sort={{$.ProjectsSort}}&projects_dir={{$.ProjectsDir}}&projects_page={{$.ProjectsPage}}&projects_search={{$.ProjectsSearch}}&employees_sort={{$.EmployeesSort}}&employees_dir={{$.EmployeesDir}}&employees_page={{$.EmployeesPage}}&employees_group_id={{$.EmployeesGroupID}}&employees_search={{$.EmployeesSearch}}" class="inline-form"
+<form method="POST" action="/groups/delete?{{configQuery $}}" class="inline-form"
 data-confirm="Удалить группу {{$g.Name}}?">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
 <input type="hidden" name="id" value="{{$g.ID}}">
@@ -119,7 +119,7 @@ data-total-pages="{{.GroupsTotalPages}}">
 {{if gt .GroupsPage 1}}
 <a class="page-link"
 data-ajax-page="groups"
-href="/config?groups_dir={{.GroupsDir}}&groups_page={{sub .GroupsPage 1}}&projects_sort={{.ProjectsSort}}&projects_dir={{.ProjectsDir}}&projects_page={{.ProjectsPage}}&projects_search={{.ProjectsSearch}}&employees_sort={{.EmployeesSort}}&employees_dir={{.EmployeesDir}}&employees_page={{.EmployeesPage}}&employees_group_id={{.EmployeesGroupID}}&employees_search={{.EmployeesSearch}}">
+href="/config?{{configQuery . "groups_page" (sub .GroupsPage 1)}}">
 ← Назад
 </a>
 {{end}}
@@ -129,7 +129,7 @@ href="/config?groups_dir={{.GroupsDir}}&groups_page={{sub .GroupsPage 1}}&projec
 {{else}}
 <a class="page-link"
 data-ajax-page="groups"
-href="/config?groups_dir={{$.GroupsDir}}&groups_page={{$p}}&projects_sort={{$.ProjectsSort}}&projects_dir={{$.ProjectsDir}}&projects_page={{$.ProjectsPage}}&projects_search={{$.ProjectsSearch}}&employees_sort={{$.EmployeesSort}}&employees_dir={{$.EmployeesDir}}&employees_page={{$.EmployeesPage}}&employees_group_id={{$.EmployeesGroupID}}&employees_search={{$.EmployeesSearch}}">
+href="/config?{{configQuery $ "groups_page" $p}}">
 {{$p}}
 </a>
 {{end}}
@@ -137,7 +137,7 @@ href="/config?groups_dir={{$.GroupsDir}}&groups_page={{$p}}&projects_sort={{$.Pr
 {{if lt .GroupsPage .GroupsTotalPages}}
 <a class="page-link"
 data-ajax-page="groups"
-href="/config?groups_dir={{.GroupsDir}}&groups_page={{add .GroupsPage 1}}&projects_sort={{.ProjectsSort}}&projects_dir={{.ProjectsDir}}&projects_page={{.ProjectsPage}}&projects_search={{.ProjectsSearch}}&employees_sort={{.EmployeesSort}}&employees_dir={{.EmployeesDir}}&employees_page={{.EmployeesPage}}&employees_group_id={{.EmployeesGroupID}}&employees_search={{.EmployeesSearch}}">
+href="/config?{{configQuery . "groups_page" (add .GroupsPage 1)}}">
 Вперёд →
 </a>
 {{end}}
@@ -158,7 +158,7 @@ href="/config?groups_dir={{.GroupsDir}}&groups_page={{add .GroupsPage 1}}&projec
 <input type="text" id="employeesSearchInput" placeholder="Поиск по ФИО или логину..." value="{{.EmployeesSearch}}">
 </div>
 {{if .EmployeesGroupID}}
-<div class="hint-small">· фильтр по отделу · <a class="name-link" href="/config?employees_group_id=0&employees_sort={{.EmployeesSort}}&employees_dir={{.EmployeesDir}}&employees_page=1&employees_search={{.EmployeesSearch}}#employees">сбросить</a></div>
+<div class="hint-small">· фильтр по отделу · <a class="name-link" href="/config?{{configQuery . "employees_group_id" 0 "employees_page" 1}}#employees">сбросить</a></div>
 {{end}}
 {{if .Employees}}
 <table class="data-table" id="employees-table">
@@ -167,7 +167,7 @@ href="/config?groups_dir={{.GroupsDir}}&groups_page={{add .GroupsPage 1}}&projec
 <th>№</th>
 <th>
 <a class="sort-toggle"
-href="/config?groups_dir={{.GroupsDir}}&groups_page={{.GroupsPage}}&projects_sort={{.ProjectsSort}}&projects_dir={{.ProjectsDir}}&projects_page={{.ProjectsPage}}&projects_search={{.ProjectsSearch}}&employees_sort=login&employees_dir={{if and (eq .EmployeesSort "login") (eq .EmployeesDir "asc")}}desc{{else}}asc{{end}}&employees_page=1&employees_group_id={{.EmployeesGroupID}}&employees_search={{.EmployeesSearch}}"
+href="/config?{{configQuery . "employees_sort" "login" "employees_dir" (sortDir .EmployeesSort .EmployeesDir "login") "employees_page" 1}}"
 data-ajax-sort="employees"
 title="Сортировка по логину">
 Логин {{if and (eq .EmployeesSort "login") (eq .EmployeesDir "asc")}}↑{{else if eq .EmployeesSort "login"}}↓{{end}}
@@ -175,7 +175,7 @@ title="Сортировка по логину">
 </th>
 <th>
 <a class="sort-toggle"
-href="/config?groups_dir={{.GroupsDir}}&groups_page={{.GroupsPage}}&projects_sort={{.ProjectsSort}}&projects_dir={{.ProjectsDir}}&projects_page={{.ProjectsPage}}&projects_search={{.ProjectsSearch}}&employees_sort=last_name&employees_dir={{if and (eq .EmployeesSort "last_name") (eq .EmployeesDir "asc")}}desc{{else}}asc{{end}}&employees_page=1&employees_group_id={{.EmployeesGroupID}}&employees_search={{.EmployeesSearch}}"
+href="/config?{{configQuery . "employees_sort" "last_name" "employees_dir" (sortDir .EmployeesSort .EmployeesDir "last_name") "employees_page" 1}}"
 data-ajax-sort="employees"
 title="Сортировка по фамилии">
 Фамилия {{if and (eq .EmployeesSort "last_name") (eq .EmployeesDir "asc")}}↑{{else if eq .EmployeesSort "last_name"}}↓{{end}}
@@ -185,7 +185,7 @@ title="Сортировка по фамилии">
 <th>Отчество</th>
 <th>
 <a class="sort-toggle"
-href="/config?groups_dir={{.GroupsDir}}&groups_page={{.GroupsPage}}&projects_sort={{.ProjectsSort}}&projects_dir={{.ProjectsDir}}&projects_page={{.ProjectsPage}}&projects_search={{.ProjectsSearch}}&employees_sort=group_name&employees_dir={{if and (eq .EmployeesSort "group_name") (eq .EmployeesDir "asc")}}desc{{else}}asc{{end}}&employees_page=1&employees_group_id={{.EmployeesGroupID}}&employees_search={{.EmployeesSearch}}"
+href="/config?{{configQuery . "employees_sort" "group_name" "employees_dir" (sortDir .EmployeesSort .EmployeesDir "group_name") "employees_page" 1}}"
 data-ajax-sort="employees"
 title="Сортировка по отделу">
 Отдел {{if and (eq .EmployeesSort "group_name") (eq .EmployeesDir "asc")}}↑{{else if eq .EmployeesSort "group_name"}}↓{{end}}
@@ -202,7 +202,7 @@ title="Сортировка по отделу">
 <span class="login-with-session">
 <span class="login-text">{{$e.Login}}</span>
 {{if index $.ActiveSessions $e.ID}}
-<form method="POST" action="/employees/sessions/kill?groups_dir={{$.GroupsDir}}&groups_page={{$.GroupsPage}}&projects_sort={{$.ProjectsSort}}&projects_dir={{$.ProjectsDir}}&projects_page={{$.ProjectsPage}}&projects_search={{$.ProjectsSearch}}&employees_sort={{$.EmployeesSort}}&employees_dir={{$.EmployeesDir}}&employees_page={{$.EmployeesPage}}&employees_group_id={{$.EmployeesGroupID}}&employees_search={{$.EmployeesSearch}}" class="inline-form"
+<form method="POST" action="/employees/sessions/kill?{{configQuery $}}" class="inline-form"
 data-confirm="Завершить все активные сессии сотрудника {{$e.LastName}} {{$e.FirstName}}?">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
 <input type="hidden" name="id" value="{{$e.ID}}">
@@ -245,7 +245,7 @@ data-group-id="{{$e.GroupID}}"
 title="Изменить" aria-label="Изменить">
 <svg class="icon"><use href="/static/icons.svg#icon-edit"/></svg>
 </button>
-<form method="POST" action="/employees/delete?groups_dir={{$.GroupsDir}}&groups_page={{$.GroupsPage}}&projects_sort={{$.ProjectsSort}}&projects_dir={{$.ProjectsDir}}&projects_page={{$.ProjectsPage}}&projects_search={{$.ProjectsSearch}}&employees_sort={{$.EmployeesSort}}&employees_dir={{$.EmployeesDir}}&employees_page={{$.EmployeesPage}}&employees_group_id={{$.EmployeesGroupID}}&employees_search={{$.EmployeesSearch}}" class="inline-form"
+<form method="POST" action="/employees/delete?{{configQuery $}}" class="inline-form"
 data-confirm="Удалить сотрудника {{$e.Login}}?">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
 <input type="hidden" name="id" value="{{$e.ID}}">
@@ -265,7 +265,7 @@ data-total-pages="{{.EmployeesTotalPages}}">
 {{if gt .EmployeesPage 1}}
 <a class="page-link"
 data-ajax-page="employees"
-href="/config?groups_dir={{.GroupsDir}}&groups_page={{.GroupsPage}}&projects_sort={{.ProjectsSort}}&projects_dir={{.ProjectsDir}}&projects_page={{.ProjectsPage}}&projects_search={{.ProjectsSearch}}&employees_sort={{.EmployeesSort}}&employees_dir={{.EmployeesDir}}&employees_page={{sub .EmployeesPage 1}}&employees_group_id={{.EmployeesGroupID}}&employees_search={{.EmployeesSearch}}">
+href="/config?{{configQuery . "employees_page" (sub .EmployeesPage 1)}}">
 ← Назад
 </a>
 {{end}}
@@ -275,7 +275,7 @@ href="/config?groups_dir={{.GroupsDir}}&groups_page={{.GroupsPage}}&projects_sor
 {{else}}
 <a class="page-link"
 data-ajax-page="employees"
-href="/config?groups_dir={{$.GroupsDir}}&groups_page={{$.GroupsPage}}&projects_sort={{$.ProjectsSort}}&projects_dir={{$.ProjectsDir}}&projects_page={{$.ProjectsPage}}&projects_search={{$.ProjectsSearch}}&employees_sort={{$.EmployeesSort}}&employees_dir={{$.EmployeesDir}}&employees_page={{$p}}&employees_group_id={{$.EmployeesGroupID}}&employees_search={{$.EmployeesSearch}}">
+href="/config?{{configQuery $ "employees_page" $p}}">
 {{$p}}
 </a>
 {{end}}
@@ -283,7 +283,7 @@ href="/config?groups_dir={{$.GroupsDir}}&groups_page={{$.GroupsPage}}&projects_s
 {{if lt .EmployeesPage .EmployeesTotalPages}}
 <a class="page-link"
 data-ajax-page="employees"
-href="/config?groups_dir={{.GroupsDir}}&groups_page={{.GroupsPage}}&projects_sort={{.ProjectsSort}}&projects_dir={{.ProjectsDir}}&projects_page={{.ProjectsPage}}&projects_search={{.ProjectsSearch}}&employees_sort={{.EmployeesSort}}&employees_dir={{.EmployeesDir}}&employees_page={{add .EmployeesPage 1}}&employees_group_id={{.EmployeesGroupID}}&employees_search={{.EmployeesSearch}}">
+href="/config?{{configQuery . "employees_page" (add .EmployeesPage 1)}}">
 Вперёд →
 </a>
 {{end}}
@@ -310,7 +310,7 @@ href="/config?groups_dir={{.GroupsDir}}&groups_page={{.GroupsPage}}&projects_sor
 <th>№</th>
 <th class="project-name-col">
 <a class="sort-toggle"
-href="/config?groups_dir={{.GroupsDir}}&groups_page={{.GroupsPage}}&projects_sort=name&projects_dir={{if and (eq .ProjectsSort "name") (eq .ProjectsDir "asc")}}desc{{else}}asc{{end}}&projects_page=1&projects_search={{.ProjectsSearch}}&employees_sort={{.EmployeesSort}}&employees_dir={{.EmployeesDir}}&employees_page={{.EmployeesPage}}&employees_group_id={{.EmployeesGroupID}}&employees_search={{.EmployeesSearch}}"
+href="/config?{{configQuery . "projects_sort" "name" "projects_dir" (sortDir .ProjectsSort .ProjectsDir "name") "projects_page" 1}}"
 data-ajax-sort="projects"
 title="Сортировка по наименованию">
 Наименование {{if and (eq .ProjectsSort "name") (eq .ProjectsDir "asc")}}↑{{else if eq .ProjectsSort "name"}}↓{{end}}
@@ -318,7 +318,7 @@ title="Сортировка по наименованию">
 </th>
 <th>
 <a class="sort-toggle"
-href="/config?groups_dir={{.GroupsDir}}&groups_page={{.GroupsPage}}&projects_sort=code&projects_dir={{if and (eq .ProjectsSort "code") (eq .ProjectsDir "asc")}}desc{{else}}asc{{end}}&projects_page=1&projects_search={{.ProjectsSearch}}&employees_sort={{.EmployeesSort}}&employees_dir={{.EmployeesDir}}&employees_page={{.EmployeesPage}}&employees_group_id={{.EmployeesGroupID}}&employees_search={{.EmployeesSearch}}"
+href="/config?{{configQuery . "projects_sort" "code" "projects_dir" (sortDir .ProjectsSort .ProjectsDir "code") "projects_page" 1}}"
 data-ajax-sort="projects"
 title="Сортировка по коду">
 Кодовое обозначение {{if and (eq .ProjectsSort "code") (eq .ProjectsDir "asc")}}↑{{else if eq .ProjectsSort "code"}}↓{{end}}
@@ -349,7 +349,7 @@ data-keyword="{{$p.Keyword}}"
 title="Изменить" aria-label="Изменить">
 <svg class="icon"><use href="/static/icons.svg#icon-edit"/></svg>
 </button>
-<form method="POST" action="/projects/delete?groups_dir={{$.GroupsDir}}&groups_page={{$.GroupsPage}}&projects_sort={{$.ProjectsSort}}&projects_dir={{$.ProjectsDir}}&projects_page={{$.ProjectsPage}}&projects_search={{$.ProjectsSearch}}&employees_sort={{$.EmployeesSort}}&employees_dir={{$.EmployeesDir}}&employees_page={{$.EmployeesPage}}&employees_group_id={{$.EmployeesGroupID}}&employees_search={{$.EmployeesSearch}}" class="inline-form"
+<form method="POST" action="/projects/delete?{{configQuery $}}" class="inline-form"
 data-confirm="Удалить проект {{$p.Code}}?">
 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
 <input type="hidden" name="id" value="{{$p.ID}}">
@@ -369,7 +369,7 @@ data-total-pages="{{.ProjectsTotalPages}}">
 {{if gt .ProjectsPage 1}}
 <a class="page-link"
 data-ajax-page="projects"
-href="/config?groups_dir={{.GroupsDir}}&groups_page={{.GroupsPage}}&projects_sort={{.ProjectsSort}}&projects_dir={{.ProjectsDir}}&projects_page={{sub .ProjectsPage 1}}&projects_search={{.ProjectsSearch}}&employees_sort={{.EmployeesSort}}&employees_dir={{.EmployeesDir}}&employees_page={{.EmployeesPage}}&employees_group_id={{.EmployeesGroupID}}&employees_search={{.EmployeesSearch}}">
+href="/config?{{configQuery . "projects_page" (sub .ProjectsPage 1)}}">
 ← Назад
 </a>
 {{end}}
@@ -379,7 +379,7 @@ href="/config?groups_dir={{.GroupsDir}}&groups_page={{.GroupsPage}}&projects_sor
 {{else}}
 <a class="page-link"
 data-ajax-page="projects"
-href="/config?groups_dir={{$.GroupsDir}}&groups_page={{$.GroupsPage}}&projects_sort={{$.ProjectsSort}}&projects_dir={{$.ProjectsDir}}&projects_page={{$p}}&projects_search={{$.ProjectsSearch}}&employees_sort={{$.EmployeesSort}}&employees_dir={{$.EmployeesDir}}&employees_page={{$.EmployeesPage}}&employees_group_id={{$.EmployeesGroupID}}&employees_search={{$.EmployeesSearch}}">
+href="/config?{{configQuery $ "projects_page" $p}}">
 {{$p}}
 </a>
 {{end}}
@@ -387,7 +387,7 @@ href="/config?groups_dir={{$.GroupsDir}}&groups_page={{$.GroupsPage}}&projects_s
 {{if lt .ProjectsPage .ProjectsTotalPages}}
 <a class="page-link"
 data-ajax-page="projects"
-href="/config?groups_dir={{.GroupsDir}}&groups_page={{.GroupsPage}}&projects_sort={{.ProjectsSort}}&projects_dir={{.ProjectsDir}}&projects_page={{add .ProjectsPage 1}}&projects_search={{.ProjectsSearch}}&employees_sort={{.EmployeesSort}}&employees_dir={{.EmployeesDir}}&employees_page={{.EmployeesPage}}&employees_group_id={{.EmployeesGroupID}}&employees_search={{.EmployeesSearch}}">
+href="/config?{{configQuery . "projects_page" (add .ProjectsPage 1)}}">
 Вперёд →
 </a>
 {{end}}
@@ -401,7 +401,7 @@ href="/config?groups_dir={{.GroupsDir}}&groups_page={{.GroupsPage}}&projects_sor
 <div class="modal-overlay" id="groupModalOverlay">
 <div class="modal" role="dialog" aria-modal="true" aria-labelledby="groupModalTitle">
 <h2 id="groupModalTitle">Добавить группу/отдел</h2>
-<form method="POST" action="/groups?groups_dir={{.GroupsDir}}&groups_page={{.GroupsPage}}&projects_sort={{.ProjectsSort}}&projects_dir={{.ProjectsDir}}&projects_page={{.ProjectsPage}}&projects_search={{.ProjectsSearch}}&employees_sort={{.EmployeesSort}}&employees_dir={{.EmployeesDir}}&employees_page={{.EmployeesPage}}&employees_group_id={{.EmployeesGroupID}}&employees_search={{.EmployeesSearch}}">
+<form method="POST" action="/groups?{{configQuery .}}">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <div class="field">
 <label for="groupName">Наименование</label>
@@ -418,7 +418,7 @@ href="/config?groups_dir={{.GroupsDir}}&groups_page={{.GroupsPage}}&projects_sor
 <div class="modal-overlay" id="projectModalOverlay">
 <div class="modal" role="dialog" aria-modal="true" aria-labelledby="projectModalTitle">
 <h2 id="projectModalTitle">Добавить объект/проект</h2>
-<form method="POST" action="/projects?groups_dir={{.GroupsDir}}&groups_page={{.GroupsPage}}&projects_sort={{.ProjectsSort}}&projects_dir={{.ProjectsDir}}&projects_page={{.ProjectsPage}}&projects_search={{.ProjectsSearch}}&employees_sort={{.EmployeesSort}}&employees_dir={{.EmployeesDir}}&employees_page={{.EmployeesPage}}&employees_group_id={{.EmployeesGroupID}}&employees_search={{.EmployeesSearch}}">
+<form method="POST" action="/projects?{{configQuery .}}">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <div class="field">
 <label for="projectName">Наименование</label>
@@ -446,7 +446,7 @@ value="{{.AddProjectKeyword}}">
 <div class="modal-overlay" id="editProjectModalOverlay">
 <div class="modal" role="dialog" aria-modal="true" aria-labelledby="editProjectModalTitle">
 <h2 id="editProjectModalTitle">Редактировать объект/проект</h2>
-<form method="POST" action="/projects/edit?groups_dir={{.GroupsDir}}&groups_page={{.GroupsPage}}&projects_sort={{.ProjectsSort}}&projects_dir={{.ProjectsDir}}&projects_page={{.ProjectsPage}}&projects_search={{.ProjectsSearch}}&employees_sort={{.EmployeesSort}}&employees_dir={{.EmployeesDir}}&employees_page={{.EmployeesPage}}&employees_group_id={{.EmployeesGroupID}}&employees_search={{.EmployeesSearch}}" id="editProjectForm">
+<form method="POST" action="/projects/edit?{{configQuery .}}" id="editProjectForm">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <input type="hidden" name="id" id="editProjectId">
 <div class="field">
@@ -472,7 +472,7 @@ value="{{.AddProjectKeyword}}">
 <div class="modal-overlay" id="editGroupModalOverlay">
 <div class="modal" role="dialog" aria-modal="true" aria-labelledby="editGroupModalTitle">
 <h2 id="editGroupModalTitle">Редактировать группу/отдел</h2>
-<form method="POST" action="/groups/edit?groups_dir={{.GroupsDir}}&groups_page={{.GroupsPage}}&projects_sort={{.ProjectsSort}}&projects_dir={{.ProjectsDir}}&projects_page={{.ProjectsPage}}&projects_search={{.ProjectsSearch}}&employees_sort={{.EmployeesSort}}&employees_dir={{.EmployeesDir}}&employees_page={{.EmployeesPage}}&employees_group_id={{.EmployeesGroupID}}&employees_search={{.EmployeesSearch}}" id="editGroupForm">
+<form method="POST" action="/groups/edit?{{configQuery .}}" id="editGroupForm">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <input type="hidden" name="id" id="editGroupId">
 <div class="field">
@@ -491,7 +491,7 @@ value="{{.AddProjectKeyword}}">
 <div class="modal" role="dialog" aria-modal="true" aria-labelledby="employeeModalTitle">
 <h2 id="employeeModalTitle">Добавить сотрудника</h2>
 {{if .AllGroups}}
-<form method="POST" action="/employees?groups_dir={{.GroupsDir}}&groups_page={{.GroupsPage}}&projects_sort={{.ProjectsSort}}&projects_dir={{.ProjectsDir}}&projects_page={{.ProjectsPage}}&projects_search={{.ProjectsSearch}}&employees_sort={{.EmployeesSort}}&employees_dir={{.EmployeesDir}}&employees_page={{.EmployeesPage}}&employees_group_id={{.EmployeesGroupID}}&employees_search={{.EmployeesSearch}}">
+<form method="POST" action="/employees?{{configQuery .}}">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <div class="field">
 <label for="empLogin">Логин</label>
@@ -550,7 +550,7 @@ value="{{.AddMiddleName}}">
 <div class="modal-overlay" id="editEmployeeModalOverlay">
 <div class="modal" role="dialog" aria-modal="true" aria-labelledby="editEmployeeModalTitle">
 <h2 id="editEmployeeModalTitle">Редактировать учётную запись сотрудника</h2>
-<form method="POST" action="/employees/edit?groups_dir={{.GroupsDir}}&groups_page={{.GroupsPage}}&projects_sort={{.ProjectsSort}}&projects_dir={{.ProjectsDir}}&projects_page={{.ProjectsPage}}&projects_search={{.ProjectsSearch}}&employees_sort={{.EmployeesSort}}&employees_dir={{.EmployeesDir}}&employees_page={{.EmployeesPage}}&employees_group_id={{.EmployeesGroupID}}&employees_search={{.EmployeesSearch}}" id="editEmployeeForm">
+<form method="POST" action="/employees/edit?{{configQuery .}}" id="editEmployeeForm">
 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <input type="hidden" name="id" id="editEmpId">
 <div class="field">

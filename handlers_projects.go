@@ -19,26 +19,18 @@ func (a *App) addProjectHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	groupsDir, groupsPage, projectsSort, projectsDir, projectsPage,
-		employeesSort, employeesDir, employeesPage, employeesGroupID, projectsSearch := configParamsFromQuery(r)
-	employeesSearch := normalizeEmployeesSearch(r.URL.Query().Get("employees_search"))
+	params := configParamsFromQuery(r)
 	name := strings.TrimSpace(r.FormValue("name"))
 	code := strings.TrimSpace(r.FormValue("code"))
 	keyword := strings.TrimSpace(r.FormValue("keyword"))
 	target := targetProject(0, name, code)
 	reRenderWithError := func(errMsg string) {
-		a.renderConfigPageWith(w, r, user,
-			groupsDir, groupsPage,
-			projectsSort, projectsDir, projectsPage, projectsSearch,
-			employeesSort, employeesDir, employeesPage,
-			employeesGroupID,
-			employeesSearch,
-			func(d *ConfigPageData) {
-				d.ProjectError = errMsg
-				d.AddProjectName = name
-				d.AddProjectCode = code
-				d.AddProjectKeyword = keyword
-			})
+		a.renderConfigError(w, r, user, params, func(d *ConfigPageData) {
+			d.ProjectError = errMsg
+			d.AddProjectName = name
+			d.AddProjectCode = code
+			d.AddProjectKeyword = keyword
+		})
 	}
 	if name == "" {
 		a.auditFail(r, user, "create", target, "empty_name")
@@ -69,13 +61,7 @@ func (a *App) addProjectHandler(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case err == nil:
 		a.auditOK(r, user, "create", targetProject(id, name, code))
-		http.Redirect(w, r, configRedirectURL(
-			groupsDir, groupsPage,
-			projectsSort, projectsDir, projectsPage,
-			employeesSort, employeesDir, employeesPage,
-			employeesGroupID, employeesSearch,
-			projectsSearch,
-		), http.StatusSeeOther)
+		http.Redirect(w, r, configRedirectURL(params), http.StatusSeeOther)
 	case errors.Is(err, errDuplicateProjectCode):
 		a.auditFail(r, user, "create", target, "duplicate_code")
 		reRenderWithError("Проект с таким кодовым обозначением уже существует")
@@ -97,22 +83,14 @@ func (a *App) editProjectHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	groupsDir, groupsPage, projectsSort, projectsDir, projectsPage,
-		employeesSort, employeesDir, employeesPage, employeesGroupID, projectsSearch := configParamsFromQuery(r)
-	employeesSearch := normalizeEmployeesSearch(r.URL.Query().Get("employees_search"))
+	params := configParamsFromQuery(r)
 	idStr := strings.TrimSpace(r.FormValue("id"))
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil || id <= 0 {
 		a.auditFail(r, user, "update", "project(id="+idStr+")", "invalid_id")
-		a.renderConfigPageWith(w, r, user,
-			groupsDir, groupsPage,
-			projectsSort, projectsDir, projectsPage, projectsSearch,
-			employeesSort, employeesDir, employeesPage,
-			employeesGroupID,
-			employeesSearch,
-			func(d *ConfigPageData) {
-				d.PageError = "Некорректный идентификатор проекта"
-			})
+		a.renderConfigError(w, r, user, params, func(d *ConfigPageData) {
+			d.PageError = "Некорректный идентификатор проекта"
+		})
 		return
 	}
 	name := strings.TrimSpace(r.FormValue("name"))
@@ -120,16 +98,10 @@ func (a *App) editProjectHandler(w http.ResponseWriter, r *http.Request) {
 	keyword := strings.TrimSpace(r.FormValue("keyword"))
 	target := targetProject(id, name, code)
 	reRenderWithEdit := func(errMsg string) {
-		a.renderConfigPageWith(w, r, user,
-			groupsDir, groupsPage,
-			projectsSort, projectsDir, projectsPage, projectsSearch,
-			employeesSort, employeesDir, employeesPage,
-			employeesGroupID,
-			employeesSearch,
-			func(d *ConfigPageData) {
-				d.EditProject = &Project{ID: id, Name: name, Code: code, Keyword: keyword}
-				d.EditProjectError = errMsg
-			})
+		a.renderConfigError(w, r, user, params, func(d *ConfigPageData) {
+			d.EditProject = &Project{ID: id, Name: name, Code: code, Keyword: keyword}
+			d.EditProjectError = errMsg
+		})
 	}
 	if name == "" {
 		a.auditFail(r, user, "update", target, "empty_name")
@@ -160,27 +132,15 @@ func (a *App) editProjectHandler(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case err == nil:
 		a.auditOK(r, user, "update", target)
-		http.Redirect(w, r, configRedirectURL(
-			groupsDir, groupsPage,
-			projectsSort, projectsDir, projectsPage,
-			employeesSort, employeesDir, employeesPage,
-			employeesGroupID, employeesSearch,
-			projectsSearch,
-		), http.StatusSeeOther)
+		http.Redirect(w, r, configRedirectURL(params), http.StatusSeeOther)
 	case errors.Is(err, errDuplicateProjectCode):
 		a.auditFail(r, user, "update", target, "duplicate_code")
 		reRenderWithEdit("Проект с таким кодовым обозначением уже существует")
 	case errors.Is(err, errProjectNotFound):
 		a.auditFail(r, user, "update", target, "not_found")
-		a.renderConfigPageWith(w, r, user,
-			groupsDir, groupsPage,
-			projectsSort, projectsDir, projectsPage, projectsSearch,
-			employeesSort, employeesDir, employeesPage,
-			employeesGroupID,
-			employeesSearch,
-			func(d *ConfigPageData) {
-				d.PageError = "Проект не найден"
-			})
+		a.renderConfigError(w, r, user, params, func(d *ConfigPageData) {
+			d.PageError = "Проект не найден"
+		})
 	default:
 		log.Printf("ошибка обновления проекта: %v", err)
 		a.auditFailF(r, user, "update", target, "db_error: %v", err)
@@ -199,50 +159,30 @@ func (a *App) deleteProjectHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	groupsDir, groupsPage, projectsSort, projectsDir, projectsPage,
-		employeesSort, employeesDir, employeesPage, employeesGroupID, projectsSearch := configParamsFromQuery(r)
-	employeesSearch := normalizeEmployeesSearch(r.URL.Query().Get("employees_search"))
+	params := configParamsFromQuery(r)
 	idStr := strings.TrimSpace(r.FormValue("id"))
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil || id <= 0 {
 		a.auditFail(r, user, "delete", "project(id="+idStr+")", "invalid_id")
-		a.renderConfigPageWith(w, r, user,
-			groupsDir, groupsPage,
-			projectsSort, projectsDir, projectsPage, projectsSearch,
-			employeesSort, employeesDir, employeesPage,
-			employeesGroupID,
-			employeesSearch,
-			func(d *ConfigPageData) {
-				d.PageError = "Некорректный идентификатор проекта"
-			})
+		a.renderConfigError(w, r, user, params, func(d *ConfigPageData) {
+			d.PageError = "Некорректный идентификатор проекта"
+		})
 		return
 	}
 	p, err := getProject(a.db, id)
 	if err != nil {
 		if errors.Is(err, errProjectNotFound) {
 			a.auditFail(r, user, "delete", targetProject(id, "", ""), "not_found")
-			a.renderConfigPageWith(w, r, user,
-				groupsDir, groupsPage,
-				projectsSort, projectsDir, projectsPage, projectsSearch,
-				employeesSort, employeesDir, employeesPage,
-				employeesGroupID,
-				employeesSearch,
-				func(d *ConfigPageData) {
-					d.PageError = "Проект не найден"
-				})
+			a.renderConfigError(w, r, user, params, func(d *ConfigPageData) {
+				d.PageError = "Проект не найден"
+			})
 			return
 		}
 		log.Printf("ошибка чтения проекта: %v", err)
 		a.auditFailF(r, user, "delete", targetProject(id, "", ""), "db_error: %v", err)
-		a.renderConfigPageWith(w, r, user,
-			groupsDir, groupsPage,
-			projectsSort, projectsDir, projectsPage, projectsSearch,
-			employeesSort, employeesDir, employeesPage,
-			employeesGroupID,
-			employeesSearch,
-			func(d *ConfigPageData) {
-				d.PageError = "Не удалось удалить проект"
-			})
+		a.renderConfigError(w, r, user, params, func(d *ConfigPageData) {
+			d.PageError = "Не удалось удалить проект"
+		})
 		return
 	}
 	target := targetProject(p.ID, p.Name, p.Code)
@@ -250,46 +190,22 @@ func (a *App) deleteProjectHandler(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case err == nil:
 		a.auditOK(r, user, "delete", target)
-		http.Redirect(w, r, configRedirectURL(
-			groupsDir, groupsPage,
-			projectsSort, projectsDir, projectsPage,
-			employeesSort, employeesDir, employeesPage,
-			employeesGroupID, employeesSearch,
-			projectsSearch,
-		), http.StatusSeeOther)
+		http.Redirect(w, r, configRedirectURL(params), http.StatusSeeOther)
 	case errors.Is(err, errProjectHasWorkEntries):
 		a.auditFail(r, user, "delete", target, "has_work_entries")
-		a.renderConfigPageWith(w, r, user,
-			groupsDir, groupsPage,
-			projectsSort, projectsDir, projectsPage, projectsSearch,
-			employeesSort, employeesDir, employeesPage,
-			employeesGroupID,
-			employeesSearch,
-			func(d *ConfigPageData) {
-				d.PageError = "Нельзя удалить проект: на него ссылаются записи табеля"
-			})
+		a.renderConfigError(w, r, user, params, func(d *ConfigPageData) {
+			d.PageError = "Нельзя удалить проект: на него ссылаются записи табеля"
+		})
 	case errors.Is(err, errProjectNotFound):
 		a.auditFail(r, user, "delete", target, "not_found")
-		a.renderConfigPageWith(w, r, user,
-			groupsDir, groupsPage,
-			projectsSort, projectsDir, projectsPage, projectsSearch,
-			employeesSort, employeesDir, employeesPage,
-			employeesGroupID,
-			employeesSearch,
-			func(d *ConfigPageData) {
-				d.PageError = "Проект не найден"
-			})
+		a.renderConfigError(w, r, user, params, func(d *ConfigPageData) {
+			d.PageError = "Проект не найден"
+		})
 	default:
 		log.Printf("ошибка удаления проекта: %v", err)
 		a.auditFailF(r, user, "delete", target, "db_error: %v", err)
-		a.renderConfigPageWith(w, r, user,
-			groupsDir, groupsPage,
-			projectsSort, projectsDir, projectsPage, projectsSearch,
-			employeesSort, employeesDir, employeesPage,
-			employeesGroupID,
-			employeesSearch,
-			func(d *ConfigPageData) {
-				d.PageError = "Не удалось удалить проект"
-			})
+		a.renderConfigError(w, r, user, params, func(d *ConfigPageData) {
+			d.PageError = "Не удалось удалить проект"
+		})
 	}
 }

@@ -26,18 +26,42 @@ func isValidName(s string) bool {
 	return trimmed != ""
 }
 
-func normalizeHHMM(s string) (string, bool) {
+func parseHHMM(s string) (int, bool) {
 	parts := strings.SplitN(s, ":", 2)
 	if len(parts) != 2 {
-		return "", false
+		return 0, false
 	}
 	h, err1 := strconv.Atoi(parts[0])
 	m, err2 := strconv.Atoi(parts[1])
 	if err1 != nil || err2 != nil {
-		return "", false
+		return 0, false
 	}
 	if h < 0 || h > 23 || m < 0 || m > 59 {
+		return 0, false
+	}
+	return h*60 + m, true
+}
+
+func formatHHMM(minutes int) string {
+	minutes %= 24 * 60
+	if minutes < 0 {
+		minutes += 24 * 60
+	}
+	return fmt.Sprintf("%02d:%02d", minutes/60, minutes%60)
+}
+
+func endTimeStr(start string, durationMinutes int64) string {
+	startMin, ok := parseHHMM(start)
+	if !ok {
+		return ""
+	}
+	return formatHHMM(startMin + int(durationMinutes))
+}
+
+func normalizeHHMM(s string) (string, bool) {
+	minutes, ok := parseHHMM(s)
+	if !ok {
 		return "", false
 	}
-	return fmt.Sprintf("%02d:%02d", h, m), true
+	return formatHHMM(minutes), true
 }

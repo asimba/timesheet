@@ -607,8 +607,38 @@ func addWorkEntry(db *sql.DB, e WorkEntry) (int64, error) {
 	return id, nil
 }
 
-func listWorkEntriesByEmployee(db *sql.DB, employeeID int64) ([]WorkEntry, error) {
-	rows, err := db.Query(`
+type workEntryFilter struct {
+	employeeID int64
+	groupID    int64
+	projectID  int64
+	month      string
+	order      string
+}
+
+func listWorkEntries(db *sql.DB, f workEntryFilter) ([]WorkEntry, error) {
+	where := make([]string, 0, 4)
+	args := make([]any, 0, 4)
+	if f.employeeID > 0 {
+		where = append(where, "w.employee_id = ?")
+		args = append(args, f.employeeID)
+	}
+	if f.groupID > 0 {
+		where = append(where, "e.group_id = ?")
+		args = append(args, f.groupID)
+	}
+	if f.projectID > 0 {
+		where = append(where, "w.project_id = ?")
+		args = append(args, f.projectID)
+	}
+	if f.month != "" {
+		where = append(where, "substr(w.work_date, 1, 7) = ?")
+		args = append(args, f.month)
+	}
+	order := f.order
+	if order == "" {
+		order = "w.work_date DESC, w.start_time DESC, w.id DESC"
+	}
+	query := `
 		SELECT w.id, w.employee_id, e.login, e.last_name, e.first_name, e.middle_name, g.name,
 		       w.project_id, p.name, p.code,
 		       w.work_date, w.start_time, w.duration_minutes, w.comment
@@ -616,9 +646,12 @@ func listWorkEntriesByEmployee(db *sql.DB, employeeID int64) ([]WorkEntry, error
 		JOIN employees e ON e.id = w.employee_id
 		JOIN groups g ON g.id = e.group_id
 		JOIN projects  p ON p.id = w.project_id
-		WHERE w.employee_id = ?
-		ORDER BY w.work_date DESC, w.start_time DESC, w.id DESC
-	`, employeeID)
+	`
+	if len(where) > 0 {
+		query += " WHERE " + strings.Join(where, " AND ")
+	}
+	query += " ORDER BY " + order
+	rows, err := db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -626,48 +659,61 @@ func listWorkEntriesByEmployee(db *sql.DB, employeeID int64) ([]WorkEntry, error
 	var entries []WorkEntry
 	for rows.Next() {
 		var w WorkEntry
-		if err := rows.Scan(&w.ID, &w.EmployeeID, &w.EmployeeLogin,
-			&w.EmployeeLastName, &w.EmployeeFirstName, &w.EmployeeMiddleName, &w.GroupName,
-			&w.ProjectID, &w.ProjectName, &w.ProjectCode,
-			&w.WorkDate, &w.StartTime, &w.DurationMinutes, &w.Comment); err != nil {
+		if err := w.Scan(rows); err != nil {
 			return nil, err
 		}
 		entries = append(entries, w)
 	}
 	return entries, rows.Err()
+}
+
+func listWorkEntriesByEmployee(db *sql.DB, employeeID int64) ([]WorkEntry, error) {
+	return listWorkEntries(db, workEntryFilter{employeeID: employeeID})
 }
 
 func listWorkEntriesByMonth(db *sql.DB, employeeID int64, month string) ([]WorkEntry, error) {
-	rows, err := db.Query(`
-		SELECT w.id, w.employee_id, e.login, e.last_name, e.first_name, e.middle_name, g.name,
-		       w.project_id, p.name, p.code,
-		       w.work_date, w.start_time, w.duration_minutes, w.comment
-		FROM work_entries w
-		JOIN employees e ON e.id = w.employee_id
-		JOIN groups g ON g.id = e.group_id
-		JOIN projects  p ON p.id = w.project_id
-		WHERE w.employee_id = ? AND substr(w.work_date, 1, 7) = ?
-		ORDER BY w.work_date DESC, w.start_time DESC, w.id DESC
-	`, employeeID, month)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var entries []WorkEntry
-	for rows.Next() {
-		var w WorkEntry
-		if err := rows.Scan(&w.ID, &w.EmployeeID, &w.EmployeeLogin,
-			&w.EmployeeLastName, &w.EmployeeFirstName, &w.EmployeeMiddleName, &w.GroupName,
-			&w.ProjectID, &w.ProjectName, &w.ProjectCode,
-			&w.WorkDate, &w.StartTime, &w.DurationMinutes, &w.Comment); err != nil {
-			return nil, err
-		}
-		entries = append(entries, w)
-	}
-	return entries, rows.Err()
+	return listWorkEntries(db, workEntryFilter{employeeID: employeeID, month: month})
 }
 
-func listWorkEntryMonths(db *sql.DB, employeeID int64) ([]string, error) {
+func listWorkEntriesByEmployeeAndMonth(db *sql.DB, employeeID int64, month string) ([]WorkEntry, error) {
+	return listWorkEntries(db, workEntryFilter{
+		employeeID: employeeID,
+		month:      month,
+		order:      "w.work_date ASC, w.start_time ASC, w.id ASC",
+	})
+}
+
+func listWorkEntriesByGroup(db *sql.DB, groupID int64) ([]WorkEntry, error) {
+	return listWorkEntries(db, workEntryFilter{
+		groupID: groupID,
+		order:   "w.work_date ASC, w.start_time ASC, w.id ASC",
+	})
+}
+
+func listWorkEntriesByGroupAndMonth(db *sql.DB, groupID int64, month string) ([]WorkEntry, error) {
+	return listWorkEntries(db, workEntryFilter{
+		groupID: groupID,
+		month:   month,
+		order:   "e.last_name ASC, e.first_name ASC, w.work_date ASC",
+	})
+}
+
+func listWorkEntriesByProject(db *sql.DB, projectID int64) ([]WorkEntry, error) {
+	return listWorkEntries(db, workEntryFilter{
+		projectID: projectID,
+		order:     "g.name ASC, e.last_name ASC, e.first_name ASC, w.work_date ASC",
+	})
+}
+
+func listWorkEntriesByProjectAndMonth(db *sql.DB, projectID int64, month string) ([]WorkEntry, error) {
+	return listWorkEntries(db, workEntryFilter{
+		projectID: projectID,
+		month:     month,
+		order:     "g.name ASC, e.last_name ASC, e.first_name ASC, w.work_date ASC",
+	})
+}
+
+func listEmployeeWorkMonths(db *sql.DB, employeeID int64) ([]string, error) {
 	rows, err := db.Query(`
 		SELECT DISTINCT substr(work_date, 1, 7) AS m
 		FROM work_entries
@@ -687,6 +733,10 @@ func listWorkEntryMonths(db *sql.DB, employeeID int64) ([]string, error) {
 		months = append(months, m)
 	}
 	return months, rows.Err()
+}
+
+func listWorkEntryMonths(db *sql.DB, employeeID int64) ([]string, error) {
+	return listEmployeeWorkMonths(db, employeeID)
 }
 
 func getLastWorkEntry(db *sql.DB, employeeID int64) (*WorkEntry, error) {
@@ -822,36 +872,6 @@ func isForeignKeyViolation(err error) bool {
 	return false
 }
 
-func listWorkEntriesByGroup(db *sql.DB, groupID int64) ([]WorkEntry, error) {
-	rows, err := db.Query(`
-		SELECT w.id, w.employee_id, e.login, e.last_name, e.first_name, e.middle_name, g.name,
-		       w.project_id, p.name, p.code,
-		       w.work_date, w.start_time, w.duration_minutes, w.comment
-		FROM work_entries w
-		JOIN employees e ON e.id = w.employee_id
-		JOIN groups g ON g.id = e.group_id
-		JOIN projects p ON p.id = w.project_id
-		WHERE e.group_id = ?
-		ORDER BY w.work_date ASC, w.start_time ASC, w.id ASC
-	`, groupID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var entries []WorkEntry
-	for rows.Next() {
-		var w WorkEntry
-		if err := rows.Scan(&w.ID, &w.EmployeeID, &w.EmployeeLogin,
-			&w.EmployeeLastName, &w.EmployeeFirstName, &w.EmployeeMiddleName, &w.GroupName,
-			&w.ProjectID, &w.ProjectName, &w.ProjectCode,
-			&w.WorkDate, &w.StartTime, &w.DurationMinutes, &w.Comment); err != nil {
-			return nil, err
-		}
-		entries = append(entries, w)
-	}
-	return entries, rows.Err()
-}
-
 func listGroupWorkMonths(db *sql.DB, groupID int64) ([]string, error) {
 	rows, err := db.Query(`
 		SELECT DISTINCT substr(w.work_date, 1, 7) AS m
@@ -875,144 +895,11 @@ func listGroupWorkMonths(db *sql.DB, groupID int64) ([]string, error) {
 	return months, rows.Err()
 }
 
-func listWorkEntriesByGroupAndMonth(db *sql.DB, groupID int64, month string) ([]WorkEntry, error) {
-	rows, err := db.Query(`
-		SELECT w.id, w.employee_id, e.login, e.last_name, e.first_name, e.middle_name, g.name,
-		       w.project_id, p.name, p.code,
-		       w.work_date, w.start_time, w.duration_minutes, w.comment
-		FROM work_entries w
-		JOIN employees e ON e.id = w.employee_id
-		JOIN groups g ON g.id = e.group_id
-		JOIN projects p ON p.id = w.project_id
-		WHERE e.group_id = ? AND substr(w.work_date, 1, 7) = ?
-		ORDER BY e.last_name ASC, e.first_name ASC, w.work_date ASC
-	`, groupID, month)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var entries []WorkEntry
-	for rows.Next() {
-		var w WorkEntry
-		if err := w.Scan(rows); err != nil {
-			return nil, err
-		}
-		entries = append(entries, w)
-	}
-	return entries, rows.Err()
-}
-
 func (w *WorkEntry) Scan(rows *sql.Rows) error {
 	return rows.Scan(&w.ID, &w.EmployeeID, &w.EmployeeLogin,
 		&w.EmployeeLastName, &w.EmployeeFirstName, &w.EmployeeMiddleName, &w.GroupName,
 		&w.ProjectID, &w.ProjectName, &w.ProjectCode,
 		&w.WorkDate, &w.StartTime, &w.DurationMinutes, &w.Comment)
-}
-
-func listWorkEntriesByEmployeeAndMonth(db *sql.DB, employeeID int64, month string) ([]WorkEntry, error) {
-	rows, err := db.Query(`
-		SELECT w.id, w.employee_id, e.login, e.last_name, e.first_name, e.middle_name, g.name,
-		       w.project_id, p.name, p.code,
-		       w.work_date, w.start_time, w.duration_minutes, w.comment
-		FROM work_entries w
-		JOIN employees e ON e.id = w.employee_id
-		JOIN groups g ON g.id = e.group_id
-		JOIN projects  p ON p.id = w.project_id
-		WHERE w.employee_id = ? AND substr(w.work_date, 1, 7) = ?
-		ORDER BY w.work_date ASC, w.start_time ASC, w.id ASC
-	`, employeeID, month)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var entries []WorkEntry
-	for rows.Next() {
-		var w WorkEntry
-		if err := rows.Scan(&w.ID, &w.EmployeeID, &w.EmployeeLogin,
-			&w.EmployeeLastName, &w.EmployeeFirstName, &w.EmployeeMiddleName, &w.GroupName,
-			&w.ProjectID, &w.ProjectName, &w.ProjectCode,
-			&w.WorkDate, &w.StartTime, &w.DurationMinutes, &w.Comment); err != nil {
-			return nil, err
-		}
-		entries = append(entries, w)
-	}
-	return entries, rows.Err()
-}
-
-func listEmployeeWorkMonths(db *sql.DB, employeeID int64) ([]string, error) {
-	rows, err := db.Query(`
-		SELECT DISTINCT substr(work_date, 1, 7) AS m
-		FROM work_entries
-		WHERE employee_id = ?
-		ORDER BY m
-	`, employeeID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var months []string
-	for rows.Next() {
-		var m string
-		if err := rows.Scan(&m); err != nil {
-			return nil, err
-		}
-		months = append(months, m)
-	}
-	return months, rows.Err()
-}
-
-func listWorkEntriesByProject(db *sql.DB, projectID int64) ([]WorkEntry, error) {
-	rows, err := db.Query(`
-		SELECT w.id, w.employee_id, e.login, e.last_name, e.first_name, e.middle_name, g.name,
-		       w.project_id, p.name, p.code,
-		       w.work_date, w.start_time, w.duration_minutes, w.comment
-		FROM work_entries w
-		JOIN employees e ON e.id = w.employee_id
-		JOIN groups g ON g.id = e.group_id
-		JOIN projects p ON p.id = w.project_id
-		WHERE w.project_id = ?
-		ORDER BY g.name ASC, e.last_name ASC, e.first_name ASC, w.work_date ASC
-	`, projectID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var entries []WorkEntry
-	for rows.Next() {
-		var w WorkEntry
-		if err := w.Scan(rows); err != nil {
-			return nil, err
-		}
-		entries = append(entries, w)
-	}
-	return entries, rows.Err()
-}
-
-func listWorkEntriesByProjectAndMonth(db *sql.DB, projectID int64, month string) ([]WorkEntry, error) {
-	rows, err := db.Query(`
-		SELECT w.id, w.employee_id, e.login, e.last_name, e.first_name, e.middle_name, g.name,
-		       w.project_id, p.name, p.code,
-		       w.work_date, w.start_time, w.duration_minutes, w.comment
-		FROM work_entries w
-		JOIN employees e ON e.id = w.employee_id
-		JOIN groups g ON g.id = e.group_id
-		JOIN projects p ON p.id = w.project_id
-		WHERE w.project_id = ? AND substr(w.work_date, 1, 7) = ?
-		ORDER BY g.name ASC, e.last_name ASC, e.first_name ASC, w.work_date ASC
-	`, projectID, month)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var entries []WorkEntry
-	for rows.Next() {
-		var w WorkEntry
-		if err := w.Scan(rows); err != nil {
-			return nil, err
-		}
-		entries = append(entries, w)
-	}
-	return entries, rows.Err()
 }
 
 func listProjectWorkMonths(db *sql.DB, projectID int64) ([]string, error) {

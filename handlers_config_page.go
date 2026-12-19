@@ -14,6 +14,18 @@ const (
 	employeesPerPage = 10
 )
 
+type configPageMutator func(*ConfigPageData)
+
+func (a *App) renderConfigError(w http.ResponseWriter, r *http.Request, user string, params configParams, mutate configPageMutator) {
+	a.renderConfigPageWith(w, r, user,
+		params.groupsDir, params.groupsPage,
+		params.projectsSort, params.projectsDir, params.projectsPage, params.projectsSearch,
+		params.employeesSort, params.employeesDir, params.employeesPage,
+		params.employeesGroupID,
+		params.employeesSearch,
+		mutate)
+}
+
 func (a *App) configPageHandler(w http.ResponseWriter, r *http.Request) {
 	s, ok := sessionFromContext(r)
 	if !ok {
@@ -21,17 +33,7 @@ func (a *App) configPageHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user := s.User
-	groupsDir := normalizeGroupsDir(r.URL.Query().Get("groups_dir"))
-	groupsPage := normalizeGroupsPage(r.URL.Query().Get("groups_page"))
-	projectsSort := normalizeProjectsSort(r.URL.Query().Get("projects_sort"))
-	projectsDir := normalizeProjectsDir(r.URL.Query().Get("projects_dir"))
-	projectsPage := normalizeProjectsPage(r.URL.Query().Get("projects_page"))
-	projectsSearch := normalizeProjectsSearch(r.URL.Query().Get("projects_search"))
-	employeesSort := normalizeEmployeesSort(r.URL.Query().Get("employees_sort"))
-	employeesDir := normalizeEmployeesDir(r.URL.Query().Get("employees_dir"))
-	employeesPage := normalizeEmployeesPage(r.URL.Query().Get("employees_page"))
-	employeesGroupID := normalizeEmployeesGroupID(r.URL.Query().Get("employees_group_id"))
-	employeesSearch := normalizeEmployeesSearch(r.URL.Query().Get("employees_search"))
+	params := configParamsFromQuery(r)
 	isAjax := strings.Contains(r.Header.Get("Accept"), "application/json") ||
 		r.Header.Get("X-Requested-With") == "XMLHttpRequest"
 	partial := r.URL.Query().Get("partial")
@@ -40,21 +42,21 @@ func (a *App) configPageHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	switch partial {
 	case "groups":
-		a.writeGroupsPartial(w, groupsDir, groupsPage)
+		a.writeGroupsPartial(w, params.groupsDir, params.groupsPage)
 		return
 	case "projects":
-		a.writeProjectsPartial(w, projectsSort, projectsDir, projectsPage, projectsSearch)
+		a.writeProjectsPartial(w, params.projectsSort, params.projectsDir, params.projectsPage, params.projectsSearch)
 		return
 	case "employees":
-		a.writeEmployeesPartial(w, employeesSort, employeesDir, employeesPage, employeesGroupID, employeesSearch)
+		a.writeEmployeesPartial(w, params.employeesSort, params.employeesDir, params.employeesPage, params.employeesGroupID, params.employeesSearch)
 		return
 	}
 	a.renderConfigPageWith(w, r, user,
-		groupsDir, groupsPage,
-		projectsSort, projectsDir, projectsPage, projectsSearch,
-		employeesSort, employeesDir, employeesPage,
-		employeesGroupID,
-		employeesSearch,
+		params.groupsDir, params.groupsPage,
+		params.projectsSort, params.projectsDir, params.projectsPage, params.projectsSearch,
+		params.employeesSort, params.employeesDir, params.employeesPage,
+		params.employeesGroupID,
+		params.employeesSearch,
 		nil)
 }
 
