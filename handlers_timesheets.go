@@ -297,7 +297,7 @@ func (a *App) addWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(idStr, 10, 64)
 		if err != nil || id <= 0 {
 			a.auditFail(r, s.User, "create", "work_entry(employee_id="+idStr+")", "invalid_employee_id")
-			a.renderTimesheetsError(w, r, s, "Некорректный идентификатор сотрудника")
+			a.renderTimesheetsError(w, r, s, 0, "", "Некорректный идентификатор сотрудника")
 			return
 		}
 		employeeID = id
@@ -535,17 +535,17 @@ func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 	idStr := strings.TrimSpace(r.FormValue("id"))
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil || id <= 0 {
-		a.renderTimesheetsError(w, r, s, "Некорректный идентификатор записи")
+		a.renderTimesheetsError(w, r, s, 0, "", "Некорректный идентификатор записи")
 		return
 	}
 	existing, err := getWorkEntry(a.db, id)
 	if err != nil {
 		if errors.Is(err, errWorkEntryNotFound) {
-			a.renderTimesheetsError(w, r, s, "Запись табеля не найдена")
+			a.renderTimesheetsError(w, r, s, 0, "", "Запись табеля не найдена")
 			return
 		}
 		log.Printf("ошибка чтения записи табеля: %v", err)
-		a.renderTimesheetsError(w, r, s, "Не удалось сохранить изменения")
+		a.renderTimesheetsError(w, r, s, 0, "", "Не удалось сохранить изменения")
 		return
 	}
 	if s.Role == RoleEmployee && existing.EmployeeID != s.EmployeeID {
@@ -554,7 +554,7 @@ func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if !a.isEditableWorkDate(s.Role, existing.WorkDate) {
 		a.auditFail(r, s.User, "update", targetWorkEntry(existing), "record_locked")
-		a.renderTimesheetsError(w, r, s, "Запись старше установленного срока нельзя редактировать")
+		a.renderTimesheetsError(w, r, s, existing.EmployeeID, existing.WorkDate, "Запись старше установленного срока нельзя редактировать")
 		return
 	}
 	workDate := strings.TrimSpace(r.FormValue("work_date"))
@@ -748,7 +748,7 @@ func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if errors.Is(err, errWorkEntryNotFound) {
-			a.renderTimesheetsError(w, r, s, "Запись табеля не найдена")
+			a.renderTimesheetsError(w, r, s, existing.EmployeeID, existing.WorkDate, "Запись табеля не найдена")
 			return
 		}
 		log.Printf("ошибка обновления записи табеля: %v", err)
@@ -778,17 +778,17 @@ func (a *App) deleteWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 	idStr := strings.TrimSpace(r.FormValue("id"))
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil || id <= 0 {
-		a.renderTimesheetsError(w, r, s, "Некорректный идентификатор записи")
+		a.renderTimesheetsError(w, r, s, 0, "", "Некорректный идентификатор записи")
 		return
 	}
 	existing, err := getWorkEntry(a.db, id)
 	if err != nil {
 		if errors.Is(err, errWorkEntryNotFound) {
-			a.renderTimesheetsError(w, r, s, "Запись табеля не найдена")
+			a.renderTimesheetsError(w, r, s, 0, "", "Запись табеля не найдена")
 			return
 		}
 		log.Printf("ошибка чтения записи табеля: %v", err)
-		a.renderTimesheetsError(w, r, s, "Не удалось удалить запись")
+		a.renderTimesheetsError(w, r, s, 0, "", "Не удалось удалить запись")
 		return
 	}
 	if s.Role == RoleEmployee && existing.EmployeeID != s.EmployeeID {
@@ -797,17 +797,17 @@ func (a *App) deleteWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if !a.isEditableWorkDate(s.Role, existing.WorkDate) {
 		a.auditFail(r, s.User, "delete", targetWorkEntry(existing), "record_locked")
-		a.renderTimesheetsError(w, r, s, "Запись старше установленного срока нельзя удалить")
+		a.renderTimesheetsError(w, r, s, existing.EmployeeID, existing.WorkDate, "Запись старше установленного срока нельзя удалить")
 		return
 	}
 	err = deleteWorkEntry(a.db, id)
 	if err != nil {
 		if errors.Is(err, errWorkEntryNotFound) {
-			a.renderTimesheetsError(w, r, s, "Запись табеля не найдена")
+			a.renderTimesheetsError(w, r, s, existing.EmployeeID, existing.WorkDate, "Запись табеля не найдена")
 			return
 		}
 		log.Printf("ошибка удаления записи табеля: %v", err)
-		a.renderTimesheetsError(w, r, s, "Не удалось удалить запись")
+		a.renderTimesheetsError(w, r, s, existing.EmployeeID, existing.WorkDate, "Не удалось удалить запись")
 		return
 	}
 	a.auditOKWorkEntry(r, s.User, "delete", id, existing.EmployeeID, existing.ProjectID, existing.WorkDate, existing.StartTime, existing.DurationMinutes)
@@ -819,19 +819,54 @@ func (a *App) deleteWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, redirect, http.StatusSeeOther)
 }
 
-func (a *App) renderTimesheetsError(w http.ResponseWriter, r *http.Request, s Session, msg string) {
+func (a *App) renderTimesheetsError(w http.ResponseWriter, r *http.Request, s Session, employeeID int64, month, msg string) {
+	if employeeID <= 0 {
+		employeeID = a.viewedEmployeeIDFromRequest(s, r)
+	}
+	if month == "" {
+		month = normalizeWorksMonth("")
+	} else {
+		month = normalizeWorksMonth(month)
+	}
 	data := TimesheetsData{
 		Username:   s.User,
 		Role:       s.Role,
 		EmployeeID: s.EmployeeID,
 		CSRFToken:  a.csrfTokenForTemplate(r),
 	}
-	a.fillTimesheetsMonthData(&data, s.User, normalizeWorksMonth(""))
+	if employeeID > 0 {
+		if emp, err := getEmployee(a.db, employeeID); err == nil {
+			data.FullName = formatFullName(emp.LastName, emp.FirstName, emp.MiddleName)
+			data.GroupName = emp.GroupName
+			data.ViewedEmployeeID = emp.ID
+			data.ViewedLogin = emp.Login
+		} else {
+			log.Printf("renderTimesheetsError: ошибка чтения сотрудника %d: %v", employeeID, err)
+		}
+	}
+	a.fillTimesheetsMonthData(&data, s.User, month)
 	data.WorkError = msg
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := a.tmpl.Timesheets.Execute(w, data); err != nil {
 		log.Printf("ошибка рендера timesheets: %v", err)
 	}
+}
+
+func (a *App) viewedEmployeeIDFromRequest(s Session, r *http.Request) int64 {
+	if s.Role != RoleAdmin {
+		return s.EmployeeID
+	}
+	if v := strings.TrimSpace(r.FormValue("employee_id")); v != "" {
+		if id, err := strconv.ParseInt(v, 10, 64); err == nil && id > 0 {
+			return id
+		}
+	}
+	if v := strings.TrimSpace(r.URL.Query().Get("employee_id")); v != "" {
+		if id, err := strconv.ParseInt(v, 10, 64); err == nil && id > 0 {
+			return id
+		}
+	}
+	return 0
 }
 
 func (a *App) renderTimesheets(w http.ResponseWriter, r *http.Request, data TimesheetsData) {
