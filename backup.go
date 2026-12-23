@@ -25,7 +25,8 @@ func (a *App) startBackupLoop(ctx context.Context) {
 	if interval <= 0 {
 		interval = time.Hour
 	}
-	log.Printf("резервирование БД включено: dir=%q interval=%s keep=%d", a.cfg.BackupDir, interval, a.cfg.BackupKeep)
+	log.Printf("резервирование БД включено: dir=%q interval=%s keep=%d sql_dump=%v",
+		a.cfg.BackupDir, interval, a.cfg.BackupKeep, a.cfg.backupSQLDumpEnabled())
 	go func() {
 		if err := a.makeBackup(); err != nil {
 			log.Printf("резервирование БД (стартовое): %v", err)
@@ -64,13 +65,15 @@ func (a *App) makeBackup() error {
 	} else {
 		log.Printf("резервная копия БД создана: %s", dst)
 	}
-	dumpPath := filepath.Join(a.cfg.BackupDir, fmt.Sprintf("%s.%s.sql", stem, ts))
-	if err := a.makeSQLDump(dumpPath); err != nil {
-		log.Printf("резервирование БД: не удалось создать SQL-дамп %q: %v", dumpPath, err)
-	} else if st, err := os.Stat(dumpPath); err == nil {
-		log.Printf("SQL-дамп БД создан: %s (%d байт)", dumpPath, st.Size())
-	} else {
-		log.Printf("SQL-дамп БД создан: %s", dumpPath)
+	if a.cfg.backupSQLDumpEnabled() {
+		dumpPath := filepath.Join(a.cfg.BackupDir, fmt.Sprintf("%s.%s.sql", stem, ts))
+		if err := a.makeSQLDump(dumpPath); err != nil {
+			log.Printf("резервирование БД: не удалось создать SQL-дамп %q: %v", dumpPath, err)
+		} else if st, err := os.Stat(dumpPath); err == nil {
+			log.Printf("SQL-дамп БД создан: %s (%d байт)", dumpPath, st.Size())
+		} else {
+			log.Printf("SQL-дамп БД создан: %s", dumpPath)
+		}
 	}
 	if err := a.rotateBackups(); err != nil {
 		return fmt.Errorf("ротация: %w", err)

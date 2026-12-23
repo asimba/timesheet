@@ -44,10 +44,18 @@ type Config struct {
 	BackupDir             string `json:"backup_dir,omitempty"`
 	BackupIntervalMinutes int    `json:"backup_interval_minutes,omitempty"`
 	BackupKeep            int    `json:"backup_keep,omitempty"`
+	BackupSQLDump         *bool  `json:"backup_sql_dump,omitempty"`
 
 	Maintenance MaintenanceConfig `json:"maintenance"`
 
 	LockFile string `json:"lock_file,omitempty"`
+}
+
+func (c *Config) backupSQLDumpEnabled() bool {
+	if c.BackupSQLDump == nil {
+		return true
+	}
+	return *c.BackupSQLDump
 }
 
 func parseTrustedProxies(items []string) ([]*net.IPNet, error) {

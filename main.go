@@ -340,8 +340,8 @@ func main() {
 	}
 	log.Printf("Граница редактирования табеля: %d дн.", cfg.WorkEntriesEditDays)
 	if cfg.BackupDir != "" {
-		log.Printf("Резервирование БД: dir=%s каждые %d мин (хранить %d последних)",
-			cfg.BackupDir, cfg.BackupIntervalMinutes, cfg.BackupKeep)
+		log.Printf("Резервирование БД: dir=%s каждые %d мин (хранить %d последних, sql_dump=%v)",
+			cfg.BackupDir, cfg.BackupIntervalMinutes, cfg.BackupKeep, cfg.backupSQLDumpEnabled())
 	}
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
