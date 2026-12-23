@@ -7,11 +7,16 @@ import (
 	"strings"
 )
 
-var nameRe = regexp.MustCompile(`^[\p{L}\s-]+$`)
+var nameRe = regexp.MustCompile(`^[\p{L} -]+$`)
 
 func isValidName(s string) bool {
 	if s == "" {
 		return false
+	}
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
 	}
 	if !nameRe.MatchString(s) {
 		return false

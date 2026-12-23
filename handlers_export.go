@@ -19,7 +19,7 @@ func sanitizeFilename(s string) string {
 		case '/', '\\', ':', '*', '?', '"', '<', '>', '|', '\r', '\n', '\t', ';':
 			return '_'
 		}
-		if r < 0x20 {
+		if r < 0x20 || r == 0x7f {
 			return '_'
 		}
 		return r
@@ -34,6 +34,15 @@ func sanitizeFilename(s string) string {
 	return cleaned
 }
 func sanitizeCSVCell(s string) string {
+	if s == "" {
+		return s
+	}
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, s)
 	if s == "" {
 		return s
 	}
@@ -1149,6 +1158,16 @@ func columnLetter(n int) string {
 	return string(out)
 }
 func xmlEscape(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			switch r {
+			case '\t', '\n', '\r':
+				return r
+			}
+			return -1
+		}
+		return r
+	}, s)
 	r := strings.NewReplacer(
 		"&", "&amp;",
 		"<", "&lt;",

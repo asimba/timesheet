@@ -84,7 +84,7 @@ func sanitizeLogValue(s string) string {
 		return s
 	}
 	return strings.Map(func(r rune) rune {
-		if r == '\r' || r == '\n' {
+		if r < 0x20 || r == 0x7f {
 			return ' '
 		}
 		return r
