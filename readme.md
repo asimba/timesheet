@@ -341,10 +341,3 @@ GOOS=linux   GOARCH=arm64 go build -o timesheets-linux-arm64 .
 ```sh
 go build -trimpath -ldflags "-s -w" -o timesheets .
 ```
-
----
-
-## Документация
-
-- [web/static/guide.html](web/static/guide.html) — руководство пользователя (доступно в интерфейсе).
-- [web/static/admin-guide.html](web/static/admin-guide.html) — руководство администратора (описание конфигурации, бэкапов, обслуживания БД, переноса на другой сервер и частых вопросов).
