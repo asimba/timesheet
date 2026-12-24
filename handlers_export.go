@@ -1399,12 +1399,14 @@ func (a *App) exportEmployeesCSVHandler(w http.ResponseWriter, r *http.Request) 
 	w.Header().Set("Cache-Control", "no-store")
 	cw := csv.NewWriter(w)
 	cw.Comma = ';'
-	if err := cw.Write([]string{"Фамилия", "Имя", "Отчество", "Группа/отдел"}); err != nil {
+	if err := cw.Write([]string{"№", "ID", "Фамилия", "Имя", "Отчество", "Группа/отдел"}); err != nil {
 		log.Printf("экспорт сотрудников (csv): ошибка заголовка: %v", err)
 		return
 	}
-	for _, e := range employees {
+	for idx, e := range employees {
 		if err := cw.Write([]string{
+			strconv.Itoa(idx + 1),
+			strconv.FormatInt(e.ID, 10),
 			sanitizeCSVCell(e.LastName),
 			sanitizeCSVCell(e.FirstName),
 			sanitizeCSVCell(e.MiddleName),
@@ -1485,6 +1487,7 @@ func buildEmployeesSheetXML(employees []Employee) string {
 	maxFirst := len([]rune("Имя"))
 	maxMiddle := len([]rune("Отчество"))
 	maxGroup := len([]rune("Группа/отдел"))
+	maxID := len([]rune("ID"))
 	for _, e := range employees {
 		if n := len([]rune(e.LastName)); n > maxLast {
 			maxLast = n
@@ -1497,6 +1500,9 @@ func buildEmployeesSheetXML(employees []Employee) string {
 		}
 		if n := len([]rune(e.GroupName)); n > maxGroup {
 			maxGroup = n
+		}
+		if n := len(strconv.FormatInt(e.ID, 10)); n > maxID {
+			maxID = n
 		}
 	}
 	if maxLast > 60 {
@@ -1511,19 +1517,24 @@ func buildEmployeesSheetXML(employees []Employee) string {
 	if maxGroup > 100 {
 		maxGroup = 100
 	}
+	if maxID > 20 {
+		maxID = 20
+	}
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
 	b.WriteString(`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`)
 	b.WriteString(`<cols>`)
 	b.WriteString(`<col min="1" max="1" width="8" customWidth="1"/>`)
-	fmt.Fprintf(&b, `<col min="2" max="2" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxLast))
-	fmt.Fprintf(&b, `<col min="3" max="3" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxFirst))
-	fmt.Fprintf(&b, `<col min="4" max="4" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxMiddle))
-	fmt.Fprintf(&b, `<col min="5" max="5" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxGroup))
+	fmt.Fprintf(&b, `<col min="2" max="2" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxID))
+	fmt.Fprintf(&b, `<col min="3" max="3" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxLast))
+	fmt.Fprintf(&b, `<col min="4" max="4" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxFirst))
+	fmt.Fprintf(&b, `<col min="5" max="5" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxMiddle))
+	fmt.Fprintf(&b, `<col min="6" max="6" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxGroup))
 	b.WriteString(`</cols>`)
 	b.WriteString(`<sheetData>`)
 	headerCells := []cell{
 		{v: "№", style: 3, hasStyle: true},
+		{v: "ID", style: 9, hasStyle: true},
 		{v: "Фамилия", style: 9, hasStyle: true},
 		{v: "Имя", style: 9, hasStyle: true},
 		{v: "Отчество", style: 9, hasStyle: true},
@@ -1532,8 +1543,10 @@ func buildEmployeesSheetXML(employees []Employee) string {
 	writeRow(&b, 1, headerCells, 3, true)
 	rowNum := 2
 	for idx, e := range employees {
+		idVal := float64(e.ID)
 		cells := []cell{
 			{v: strconv.Itoa(idx + 1), style: 11, hasStyle: true},
+			{style: 11, hasStyle: true, numeric: &idVal},
 			{v: e.LastName, style: 8, hasStyle: true},
 			{v: e.FirstName, style: 8, hasStyle: true},
 			{v: e.MiddleName, style: 8, hasStyle: true},
