@@ -223,7 +223,7 @@ data-ajax-month="works"
 <select id="editWorkProject" name="project_id" required>
 <option value="">— выберите объект —</option>
 {{range .Projects}}
-<option value="{{.ID}}">{{.Code}}{{if .Keyword}} ({{.Keyword}}){{end}}</option>
+<option value="{{.ID}}" {{if and $.EditWork (eq .ID $.EditWork.ProjectID)}}selected{{end}}>{{.Code}}{{if .Keyword}} ({{.Keyword}}){{end}}</option>
 {{end}}
 </select>
 </div>
