@@ -9,7 +9,7 @@ func (a *App) logoutHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if user, ok := currentUser(r); ok {
+	if user, ok := a.currentUser(r); ok {
 		a.auditOK(r, user, "logout", "session")
 		if err := forgetUserDevices(a.db, user); err != nil {
 			a.auditFailF(r, user, "logout_all_devices", "devices", "db_error: %v", err)
@@ -17,7 +17,7 @@ func (a *App) logoutHandler(w http.ResponseWriter, r *http.Request) {
 			a.auditOK(r, user, "logout_all_devices", "devices")
 		}
 	}
-	destroySession(w, r)
+	a.destroySession(w, r)
 	http.SetCookie(w, &http.Cookie{
 		Name:     deviceCookieName,
 		Value:    "",

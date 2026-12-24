@@ -70,3 +70,10 @@ func normalizeHHMM(s string) (string, bool) {
 	}
 	return formatHHMM(minutes), true
 }
+
+func monthFromWorkDate(s string) string {
+	if len(s) >= 7 && s[4] == '-' {
+		return s[:7]
+	}
+	return ""
+}

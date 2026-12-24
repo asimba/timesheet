@@ -344,9 +344,9 @@ func (a *App) addWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 				data.ViewedLogin = emp.Login
 			}
 		}
-		month := ""
-		if workDate != "" {
-			month = workDate[:7]
+		month := monthFromWorkDate(workDate)
+		if month == "" {
+			month = normalizeWorksMonth("")
 		}
 		a.fillTimesheetsMonthData(&data, s.User, normalizeWorksMonth(month))
 		return data
@@ -514,7 +514,7 @@ func (a *App) addWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.auditOKWorkEntry(r, s.User, "create", id, employeeID, projectID, workDate, startTime, durationMinutes)
-	month := normalizeWorksMonth(workDate[:7])
+	month := normalizeWorksMonth(monthFromWorkDate(workDate))
 	redirect := "/timesheets?works_month=" + month
 	if s.Role == RoleAdmin {
 		redirect = "/timesheets?employee_id=" + strconv.FormatInt(employeeID, 10) + "&works_month=" + month
@@ -599,9 +599,9 @@ func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 				data.ViewedLogin = emp.Login
 			}
 		}
-		month := existing.WorkDate[:7]
-		if workDate != "" {
-			month = workDate[:7]
+		month := monthFromWorkDate(workDate)
+		if month == "" {
+			month = existing.WorkDate[:7]
 		}
 		a.fillTimesheetsMonthData(&data, s.User, normalizeWorksMonth(month))
 		return data
@@ -758,7 +758,7 @@ func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.auditOKWorkEntry(r, s.User, "update", id, entry.EmployeeID, projectID, workDate, startTime, durationMinutes)
-	month := normalizeWorksMonth(workDate[:7])
+	month := normalizeWorksMonth(monthFromWorkDate(workDate))
 	redirect := "/timesheets?works_month=" + month
 	if s.Role == RoleAdmin {
 		redirect = "/timesheets?employee_id=" + strconv.FormatInt(entry.EmployeeID, 10) + "&works_month=" + month
@@ -812,7 +812,7 @@ func (a *App) deleteWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.auditOKWorkEntry(r, s.User, "delete", id, existing.EmployeeID, existing.ProjectID, existing.WorkDate, existing.StartTime, existing.DurationMinutes)
-	month := normalizeWorksMonth(existing.WorkDate[:7])
+	month := normalizeWorksMonth(monthFromWorkDate(existing.WorkDate))
 	redirect := "/timesheets?works_month=" + month
 	if s.Role == RoleAdmin {
 		redirect = "/timesheets?employee_id=" + strconv.FormatInt(existing.EmployeeID, 10) + "&works_month=" + month

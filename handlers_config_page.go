@@ -268,7 +268,7 @@ func (a *App) writeEmployeesPartial(w http.ResponseWriter, employeesSort, employ
 			GroupID:          e.GroupID,
 			GroupName:        e.GroupName,
 			WorkEntriesCount: e.WorkEntriesCount,
-			ActiveSessions:   activeSessionCountByEmployeeID(e.ID),
+			ActiveSessions:   a.activeSessionCountByEmployeeID(e.ID),
 		})
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -451,7 +451,7 @@ func (a *App) renderConfigPageWith(
 		CSRFToken:           a.csrfTokenForTemplate(r),
 	}
 	for _, e := range employees {
-		if n := activeSessionCountByEmployeeID(e.ID); n > 0 {
+		if n := a.activeSessionCountByEmployeeID(e.ID); n > 0 {
 			data.ActiveSessions[e.ID] = n
 		}
 	}

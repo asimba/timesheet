@@ -262,7 +262,7 @@ func (a *App) editEmployeeHandler(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case err == nil:
 		if password != "" {
-			killed := killSessionsByEmployeeID(id)
+			killed := a.killSessionsByEmployeeID(id)
 			forgetErr := forgetUserDevices(a.db, existing.Login)
 			if forgetErr != nil {
 				log.Printf("не удалось сбросить устройства сотрудника %d: %v", id, forgetErr)
@@ -325,7 +325,7 @@ func (a *App) deleteEmployeeHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target := targetEmployee(id, existing.Login)
-	killedSessions := killSessionsByEmployeeID(id)
+	killedSessions := a.killSessionsByEmployeeID(id)
 	forgetErr := forgetUserDevices(a.db, existing.Login)
 	if forgetErr != nil {
 		log.Printf("ошибка удаления устройств сотрудника %d: %v", id, forgetErr)
@@ -392,7 +392,7 @@ func (a *App) killEmployeeSessionsHandler(w http.ResponseWriter, r *http.Request
 		return
 	}
 	target := targetEmployee(id, existing.Login)
-	killed := killSessionsByEmployeeID(id)
+	killed := a.killSessionsByEmployeeID(id)
 	forgetErr := forgetUserDevices(a.db, existing.Login)
 	if forgetErr != nil {
 		log.Printf("не удалось сбросить устройства сотрудника %d: %v", id, forgetErr)

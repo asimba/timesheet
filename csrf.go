@@ -57,9 +57,7 @@ func (a *App) csrfTokenForTemplate(r *http.Request) string {
 	if err != nil {
 		return ""
 	}
-	sessionsMu.RLock()
-	s, ok := sessions[c.Value]
-	sessionsMu.RUnlock()
+	s, ok := a.sessions.get(c.Value)
 	if !ok || time.Now().After(s.ExpiresAt) {
 		return ""
 	}

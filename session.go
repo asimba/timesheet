@@ -34,10 +34,83 @@ const deviceCookieName = "device_id"
 
 const extendAuditInterval = 1 * time.Minute
 
-var (
-	sessions   = make(map[string]Session)
-	sessionsMu sync.RWMutex
-)
+type sessionStore struct {
+	mu       sync.RWMutex
+	sessions map[string]Session
+}
+
+func newSessionStore() *sessionStore {
+	return &sessionStore{sessions: make(map[string]Session)}
+}
+
+func (s *sessionStore) get(token string) (Session, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	sess, ok := s.sessions[token]
+	return sess, ok
+}
+
+func (s *sessionStore) put(token string, sess Session) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sessions[token] = sess
+}
+
+func (s *sessionStore) delete(token string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.sessions, token)
+}
+
+func (s *sessionStore) deleteByUser(user string, role Role) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for tok, existing := range s.sessions {
+		if existing.User == user && existing.Role == role {
+			delete(s.sessions, tok)
+		}
+	}
+}
+
+func (s *sessionStore) deleteByEmployeeID(employeeID int64) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for tok, sess := range s.sessions {
+		if sess.EmployeeID == employeeID && sess.Role == RoleEmployee {
+			delete(s.sessions, tok)
+			n++
+		}
+	}
+	return n
+}
+
+func (s *sessionStore) countByEmployeeID(employeeID int64) int {
+	now := time.Now()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	n := 0
+	for _, sess := range s.sessions {
+		if sess.EmployeeID == employeeID && sess.Role == RoleEmployee && sess.ExpiresAt.After(now) {
+			n++
+		}
+	}
+	return n
+}
+
+func (s *sessionStore) cleanupExpired() int {
+	now := time.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for tok, sess := range s.sessions {
+		if now.After(sess.ExpiresAt) {
+			delete(s.sessions, tok)
+			n++
+		}
+	}
+	return n
+}
 
 type ctxKey int
 
@@ -96,14 +169,8 @@ func (a *App) setSession(w http.ResponseWriter, r *http.Request, s Session, maxA
 		s.IP = ""
 	}
 	s.UserAgent = r.UserAgent()
-	sessionsMu.Lock()
-	for tok, existing := range sessions {
-		if existing.User == s.User && existing.Role == s.Role {
-			delete(sessions, tok)
-		}
-	}
-	sessions[token] = s
-	sessionsMu.Unlock()
+	a.sessions.deleteByUser(s.User, s.Role)
+	a.sessions.put(token, s)
 	http.SetCookie(w, &http.Cookie{
 		Name:     "session",
 		Value:    token,
@@ -120,69 +187,60 @@ func (a *App) currentSession(w http.ResponseWriter, r *http.Request, maxAge int)
 	if err != nil {
 		return Session{}, false
 	}
-	sessionsMu.Lock()
-	s, ok := sessions[c.Value]
-	if ok && time.Now().After(s.ExpiresAt) {
-		delete(sessions, c.Value)
-		ok = false
+	s, ok := a.sessions.get(c.Value)
+	if !ok {
+		return Session{}, false
 	}
-	if ok {
-		if s.IP != "" && a.clientIP(r) != s.IP {
-			delete(sessions, c.Value)
-			sessionsMu.Unlock()
-			log.Printf("[AUDIT] ip=%s user=%s action=extend_session target=session result=fail reason=ip_changed",
-				sanitizeLogValue(a.clientIP(r)), sanitizeLogValue(s.User))
-			return Session{}, false
-		}
-		if s.UserAgent != "" && r.UserAgent() != s.UserAgent {
-			delete(sessions, c.Value)
-			sessionsMu.Unlock()
-			log.Printf("[AUDIT] ip=%s user=%s action=extend_session target=session result=fail reason=ua_changed",
-				sanitizeLogValue(a.clientIP(r)), sanitizeLogValue(s.User))
-			return Session{}, false
-		}
-		now := time.Now()
-		shouldAudit := s.ExpiresAt.Sub(now) < time.Duration(maxAge)*time.Second-extendAuditInterval
-		s.ExpiresAt = now.Add(time.Duration(maxAge) * time.Second)
-		sessions[c.Value] = s
-		sessionsMu.Unlock()
-		if shouldAudit {
-			log.Printf("[AUDIT] ip=%s user=%s action=extend_session target=session result=ok",
-				sanitizeLogValue(a.clientIP(r)), sanitizeLogValue(s.User))
-		}
-		http.SetCookie(w, &http.Cookie{
-			Name:     "session",
-			Value:    c.Value,
-			Path:     "/",
-			HttpOnly: true,
-			SameSite: http.SameSiteLaxMode,
-			MaxAge:   maxAge,
-		})
-		return s, true
+	if time.Now().After(s.ExpiresAt) {
+		a.sessions.delete(c.Value)
+		return Session{}, false
 	}
-	sessionsMu.Unlock()
-	return Session{}, false
+	if s.IP != "" && a.clientIP(r) != s.IP {
+		a.sessions.delete(c.Value)
+		log.Printf("[AUDIT] ip=%s user=%s action=extend_session target=session result=fail reason=ip_changed",
+			sanitizeLogValue(a.clientIP(r)), sanitizeLogValue(s.User))
+		return Session{}, false
+	}
+	if s.UserAgent != "" && r.UserAgent() != s.UserAgent {
+		a.sessions.delete(c.Value)
+		log.Printf("[AUDIT] ip=%s user=%s action=extend_session target=session result=fail reason=ua_changed",
+			sanitizeLogValue(a.clientIP(r)), sanitizeLogValue(s.User))
+		return Session{}, false
+	}
+	now := time.Now()
+	shouldAudit := s.ExpiresAt.Sub(now) < time.Duration(maxAge)*time.Second-extendAuditInterval
+	s.ExpiresAt = now.Add(time.Duration(maxAge) * time.Second)
+	a.sessions.put(c.Value, s)
+	if shouldAudit {
+		log.Printf("[AUDIT] ip=%s user=%s action=extend_session target=session result=ok",
+			sanitizeLogValue(a.clientIP(r)), sanitizeLogValue(s.User))
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     "session",
+		Value:    c.Value,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   maxAge,
+	})
+	return s, true
 }
 
-func currentUser(r *http.Request) (string, bool) {
+func (a *App) currentUser(r *http.Request) (string, bool) {
 	c, err := r.Cookie("session")
 	if err != nil {
 		return "", false
 	}
-	sessionsMu.RLock()
-	s, ok := sessions[c.Value]
-	sessionsMu.RUnlock()
+	s, ok := a.sessions.get(c.Value)
 	if !ok || time.Now().After(s.ExpiresAt) {
 		return "", false
 	}
 	return s.User, true
 }
 
-func destroySession(w http.ResponseWriter, r *http.Request) {
+func (a *App) destroySession(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie("session"); err == nil {
-		sessionsMu.Lock()
-		delete(sessions, c.Value)
-		sessionsMu.Unlock()
+		a.sessions.delete(c.Value)
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     "session",
@@ -214,33 +272,15 @@ func getOrCreateDeviceID(w http.ResponseWriter, r *http.Request) (string, error)
 	return id, nil
 }
 
-func activeSessionCountByEmployeeID(employeeID int64) int {
-	now := time.Now()
-	sessionsMu.RLock()
-	defer sessionsMu.RUnlock()
-	n := 0
-	for _, s := range sessions {
-		if s.EmployeeID == employeeID && s.Role == RoleEmployee && s.ExpiresAt.After(now) {
-			n++
-		}
-	}
-	return n
+func (a *App) activeSessionCountByEmployeeID(employeeID int64) int {
+	return a.sessions.countByEmployeeID(employeeID)
 }
 
-func killSessionsByEmployeeID(employeeID int64) int {
-	sessionsMu.Lock()
-	defer sessionsMu.Unlock()
-	n := 0
-	for tok, s := range sessions {
-		if s.EmployeeID == employeeID && s.Role == RoleEmployee {
-			delete(sessions, tok)
-			n++
-		}
-	}
-	return n
+func (a *App) killSessionsByEmployeeID(employeeID int64) int {
+	return a.sessions.deleteByEmployeeID(employeeID)
 }
 
-func startSessionJanitor(ctx context.Context, interval time.Duration) {
+func (a *App) startSessionJanitor(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {
 		interval = 5 * time.Minute
 	}
@@ -252,27 +292,13 @@ func startSessionJanitor(ctx context.Context, interval time.Duration) {
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				removed := cleanupExpiredSessions()
+				removed := a.sessions.cleanupExpired()
 				if removed > 0 {
 					log.Printf("janitor сессий: удалено %d просроченных сессий", removed)
 				}
 			}
 		}
 	}()
-}
-
-func cleanupExpiredSessions() int {
-	now := time.Now()
-	sessionsMu.Lock()
-	defer sessionsMu.Unlock()
-	n := 0
-	for tok, s := range sessions {
-		if now.After(s.ExpiresAt) {
-			delete(sessions, tok)
-			n++
-		}
-	}
-	return n
 }
 
 func startUserDevicesJanitor(ctx context.Context, db *sql.DB, interval time.Duration) {

@@ -24,10 +24,11 @@ import (
 var webFS embed.FS
 
 type App struct {
-	cfg   *Config
-	db    *sql.DB
-	tmpl  *Templates
-	login *loginRateLimiter
+	cfg      *Config
+	db       *sql.DB
+	tmpl     *Templates
+	login    *loginRateLimiter
+	sessions *sessionStore
 }
 
 func checkOrphanedReferences(db *sql.DB) {
@@ -245,7 +246,7 @@ func main() {
 	if err := migrateStartTimes(db); err != nil {
 		log.Printf("миграция start_time: ошибка: %v", err)
 	}
-	app := &App{cfg: cfg, db: db}
+	app := &App{cfg: cfg, db: db, sessions: newSessionStore()}
 	tmpl, err := buildTemplates(app)
 	if err != nil {
 		log.Fatalf("не удалось разобрать шаблоны: %v", err)
@@ -256,7 +257,7 @@ func main() {
 	defer stopBackground()
 	app.startBackupLoop(ctx)
 	app.startMaintenanceLoop(ctx)
-	startSessionJanitor(ctx, 5*time.Minute)
+	app.startSessionJanitor(ctx, 5*time.Minute)
 	startUserDevicesJanitor(ctx, db, 24*time.Hour)
 	app.login.startCleanup(ctx.Done())
 	staticRoot, err := fs.Sub(webFS, "web/static")
