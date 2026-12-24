@@ -440,30 +440,6 @@ func (a *App) addWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 		reRenderWithError("Не удалось проверить соседние записи")
 		return
 	}
-	if prev != nil {
-		if workDate < prev.WorkDate ||
-			(workDate == prev.WorkDate && startTime < prev.StartTime) {
-			a.auditFail(r, s.User, "create",
-				"work_entry(employee_id="+strconv.FormatInt(employeeID, 10)+
-					", date="+workDate+", start="+startTime+")",
-				"before_previous")
-			reRenderWithError("Дата и время новой записи не могут быть раньше предыдущей записи (" +
-				prev.WorkDate + " " + prev.StartTime + ")")
-			return
-		}
-	}
-	if next != nil {
-		if workDate > next.WorkDate ||
-			(workDate == next.WorkDate && startTime > next.StartTime) {
-			a.auditFail(r, s.User, "create",
-				"work_entry(employee_id="+strconv.FormatInt(employeeID, 10)+
-					", date="+workDate+", start="+startTime+")",
-				"after_next")
-			reRenderWithError("Дата и время новой записи не могут быть позже следующей записи (" +
-				next.WorkDate + " " + next.StartTime + ")")
-			return
-		}
-	}
 	durationMinutes, errMsg := computeDurationMinutes(startTime, mode, endTime, durHStr, durMStr)
 	if errMsg != "" {
 		a.auditFail(r, s.User, "create", "work_entry", "invalid_duration")
@@ -711,25 +687,6 @@ func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 		a.auditFailF(r, s.User, "update", "work_entry(id="+idStr+")", "db_error: %v", err)
 		reRenderWithError("Не удалось проверить соседние записи")
 		return
-	}
-	newKey := workDate + " " + startTime
-	if prev != nil {
-		prevKey := prev.WorkDate + " " + prev.StartTime
-		if newKey <= prevKey {
-			a.auditFail(r, s.User, "update", "work_entry(id="+idStr+")", "before_previous")
-			reRenderWithError("Дата и время записи должны быть позже предыдущей записи (" +
-				prev.WorkDate + " " + prev.StartTime + ")")
-			return
-		}
-	}
-	if next != nil {
-		nextKey := next.WorkDate + " " + next.StartTime
-		if newKey >= nextKey {
-			a.auditFail(r, s.User, "update", "work_entry(id="+idStr+")", "after_next")
-			reRenderWithError("Дата и время записи должны быть раньше следующей записи (" +
-				next.WorkDate + " " + next.StartTime + ")")
-			return
-		}
 	}
 	durationMinutes, errMsg := computeDurationMinutes(startTime, mode, endTime, durHStr, durMStr)
 	if errMsg != "" {
