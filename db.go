@@ -69,6 +69,7 @@ var (
 	errProjectHasWorkEntries = errors.New("на проект ссылаются записи табеля")
 	errWorkEntryInvalidRef   = errors.New("некорректная ссылка на сотрудника или проект")
 	errWorkEntryNotFound     = errors.New("запись табеля не найдена")
+	errWorkEntryDuplicate    = errors.New("запись с таким временем начала уже существует")
 )
 
 const deviceDBTTL = 30 * 24 * time.Hour
@@ -162,7 +163,129 @@ func initDB(path string) (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := deduplicateWorkEntries(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("дедупликация work_entries: %w", err)
+	}
+	if _, err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_work_entries_employee_date_start
+		ON work_entries(employee_id, work_date, start_time)`); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("создание UNIQUE-индекса work_entries: %w", err)
+	}
 	return db, nil
+}
+
+func deduplicateWorkEntries(db *sql.DB) error {
+	rows, err := db.Query(`
+		SELECT employee_id, work_date, start_time, COUNT(*) AS c, MIN(id) AS keep_id
+		FROM work_entries
+		GROUP BY employee_id, work_date, start_time
+		HAVING c > 1
+	`)
+	if err != nil {
+		return err
+	}
+	type dupGroup struct {
+		employeeID int64
+		workDate   string
+		startTime  string
+		count      int64
+		keepID     int64
+	}
+	var groups []dupGroup
+	for rows.Next() {
+		var g dupGroup
+		if err := rows.Scan(&g.employeeID, &g.workDate, &g.startTime, &g.count, &g.keepID); err != nil {
+			rows.Close()
+			return err
+		}
+		groups = append(groups, g)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	if len(groups) == 0 {
+		return nil
+	}
+	log.Printf("ВНИМАНИЕ: обнаружены дубли work_entries по (employee_id, work_date, start_time): %d групп. "+
+		"Выполняется дедупликация: оставляется запись с минимальным id, остальные переносятся в work_entries_duplicates.",
+		len(groups))
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS work_entries_duplicates (
+		id               INTEGER PRIMARY KEY,
+		employee_id      INTEGER NOT NULL,
+		project_id       INTEGER NOT NULL,
+		work_date        TEXT    NOT NULL,
+		start_time       TEXT    NOT NULL,
+		duration_minutes INTEGER NOT NULL,
+		comment          TEXT    NOT NULL DEFAULT '',
+		duplicate_group_keep_id INTEGER NOT NULL,
+		archived_at      TEXT    NOT NULL
+	)`); err != nil {
+		return err
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	totalArchived := 0
+	for _, g := range groups {
+		dupRows, err := tx.Query(`
+			SELECT id, employee_id, project_id, work_date, start_time, duration_minutes, comment
+			FROM work_entries
+			WHERE employee_id = ? AND work_date = ? AND start_time = ? AND id <> ?
+			ORDER BY id
+		`, g.employeeID, g.workDate, g.startTime, g.keepID)
+		if err != nil {
+			return err
+		}
+		type dupRow struct {
+			id              int64
+			employeeID      int64
+			projectID       int64
+			workDate        string
+			startTime       string
+			durationMinutes int64
+			comment         string
+		}
+		var toArchive []dupRow
+		for dupRows.Next() {
+			var r dupRow
+			if err := dupRows.Scan(&r.id, &r.employeeID, &r.projectID, &r.workDate, &r.startTime, &r.durationMinutes, &r.comment); err != nil {
+				dupRows.Close()
+				return err
+			}
+			toArchive = append(toArchive, r)
+		}
+		if err := dupRows.Err(); err != nil {
+			dupRows.Close()
+			return err
+		}
+		dupRows.Close()
+		for _, r := range toArchive {
+			if _, err := tx.Exec(`
+				INSERT INTO work_entries_duplicates
+					(id, employee_id, project_id, work_date, start_time, duration_minutes, comment, duplicate_group_keep_id, archived_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+			`, r.id, r.employeeID, r.projectID, r.workDate, r.startTime, r.durationMinutes, r.comment, g.keepID, now); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`DELETE FROM work_entries WHERE id = ?`, r.id); err != nil {
+				return err
+			}
+			totalArchived++
+			log.Printf("  дубль work_entry id=%d employee_id=%d date=%s start=%s → архив (оставлен id=%d)",
+				r.id, r.employeeID, r.workDate, r.startTime, g.keepID)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	log.Printf("дедупликация work_entries завершена: перенесено в work_entries_duplicates %d записей", totalArchived)
+	return nil
 }
 
 func ensureProjectsKeywordColumn(db *sql.DB) error {
@@ -586,15 +709,18 @@ func deleteEmployee(db *sql.DB, id int64) (int64, error) {
 	return deletedEntries, nil
 }
 
-func addWorkEntry(db *sql.DB, e WorkEntry) (int64, error) {
+func addWorkEntryTx(tx *sql.Tx, e WorkEntry) (int64, error) {
 	if canon, ok := normalizeHHMM(e.StartTime); ok {
 		e.StartTime = canon
 	}
-	res, err := db.Exec(`
+	res, err := tx.Exec(`
 		INSERT INTO work_entries (employee_id, project_id, work_date, start_time, duration_minutes, comment)
 		VALUES (?, ?, ?, ?, ?, ?)
 	`, e.EmployeeID, e.ProjectID, e.WorkDate, e.StartTime, e.DurationMinutes, e.Comment)
 	if err != nil {
+		if isUniqueViolation(err) {
+			return 0, errWorkEntryDuplicate
+		}
 		if isForeignKeyViolation(err) {
 			return 0, errWorkEntryInvalidRef
 		}
@@ -815,16 +941,19 @@ func getWorkEntry(db *sql.DB, id int64) (*WorkEntry, error) {
 	return &w, nil
 }
 
-func updateWorkEntry(db *sql.DB, w WorkEntry) error {
+func updateWorkEntryTx(tx *sql.Tx, w WorkEntry) error {
 	if canon, ok := normalizeHHMM(w.StartTime); ok {
 		w.StartTime = canon
 	}
-	res, err := db.Exec(`
+	res, err := tx.Exec(`
 		UPDATE work_entries
 		SET project_id = ?, work_date = ?, start_time = ?, duration_minutes = ?, comment = ?
 		WHERE id = ?
 	`, w.ProjectID, w.WorkDate, w.StartTime, w.DurationMinutes, w.Comment, w.ID)
 	if err != nil {
+		if isUniqueViolation(err) {
+			return errWorkEntryDuplicate
+		}
 		if isForeignKeyViolation(err) {
 			return errWorkEntryInvalidRef
 		}
@@ -870,6 +999,76 @@ func isForeignKeyViolation(err error) bool {
 		return se.Code() == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY
 	}
 	return false
+}
+
+func workEntryExistsAtTx(tx *sql.Tx, employeeID, excludeID int64, workDate, startTime string) (bool, error) {
+	var exists int
+	err := tx.QueryRow(`
+		SELECT 1 FROM work_entries
+		WHERE employee_id = ? AND id <> ? AND work_date = ? AND start_time = ?
+		LIMIT 1
+	`, employeeID, excludeID, workDate, startTime).Scan(&exists)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func getPrevWorkEntryTx(tx *sql.Tx, employeeID, excludeID int64, workDate, startTime string) (*WorkEntry, error) {
+	var w WorkEntry
+	err := tx.QueryRow(`
+		SELECT w.id, w.employee_id, e.login, w.project_id, p.name, p.code,
+		       w.work_date, w.start_time, w.duration_minutes, w.comment
+		FROM work_entries w
+		JOIN employees e ON e.id = w.employee_id
+		JOIN projects  p ON p.id = w.project_id
+		WHERE w.employee_id = ? AND w.id <> ?
+		  AND (w.work_date < ? OR (w.work_date = ? AND w.start_time < ?))
+		ORDER BY w.work_date DESC, w.start_time DESC, w.id DESC
+		LIMIT 1
+	`, employeeID, excludeID, workDate, workDate, startTime).Scan(
+		&w.ID, &w.EmployeeID, &w.EmployeeLogin, &w.ProjectID,
+		&w.ProjectName, &w.ProjectCode, &w.WorkDate, &w.StartTime,
+		&w.DurationMinutes, &w.Comment)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &w, nil
+}
+
+func getPrevAndNextWorkEntriesTx(tx *sql.Tx, employeeID, excludeID int64, workDate, startTime string) (prev, next *WorkEntry, err error) {
+	prev, err = getPrevWorkEntryTx(tx, employeeID, excludeID, workDate, startTime)
+	if err != nil {
+		return nil, nil, err
+	}
+	var n WorkEntry
+	err = tx.QueryRow(`
+		SELECT w.id, w.employee_id, e.login, w.project_id, p.name, p.code,
+		       w.work_date, w.start_time, w.duration_minutes, w.comment
+		FROM work_entries w
+		JOIN employees e ON e.id = w.employee_id
+		JOIN projects  p ON p.id = w.project_id
+		WHERE w.employee_id = ? AND w.id <> ?
+		  AND (w.work_date > ? OR (w.work_date = ? AND w.start_time > ?))
+		ORDER BY w.work_date ASC, w.start_time ASC, w.id ASC
+		LIMIT 1
+	`, employeeID, excludeID, workDate, workDate, startTime).Scan(
+		&n.ID, &n.EmployeeID, &n.EmployeeLogin, &n.ProjectID,
+		&n.ProjectName, &n.ProjectCode, &n.WorkDate, &n.StartTime,
+		&n.DurationMinutes, &n.Comment)
+	if errors.Is(err, sql.ErrNoRows) {
+		return prev, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return prev, &n, nil
 }
 
 func listGroupWorkMonths(db *sql.DB, groupID int64) ([]string, error) {

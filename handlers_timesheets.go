@@ -1,7 +1,6 @@
 package main
 
 import (
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"log"
@@ -411,7 +410,15 @@ func (a *App) addWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 		reRenderWithError("Сотрудник не найден")
 		return
 	}
-	dup, err := workEntryExistsAt(a.db, employeeID, 0, workDate, startTime)
+	tx, err := a.db.Begin()
+	if err != nil {
+		log.Printf("ошибка начала транзакции: %v", err)
+		a.auditFailF(r, s.User, "create", "work_entry", "db_error: %v", err)
+		reRenderWithError("Не удалось сохранить запись")
+		return
+	}
+	defer tx.Rollback()
+	dup, err := workEntryExistsAtTx(tx, employeeID, 0, workDate, startTime)
 	if err != nil {
 		log.Printf("ошибка проверки дубликата записи: %v", err)
 		a.auditFailF(r, s.User, "create", "work_entry", "db_error: %v", err)
@@ -426,7 +433,7 @@ func (a *App) addWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 		reRenderWithError("Запись с таким временем начала уже существует")
 		return
 	}
-	prev, next, err := getPrevAndNextWorkEntries(a.db, employeeID, 0, workDate, startTime)
+	prev, next, err := getPrevAndNextWorkEntriesTx(tx, employeeID, 0, workDate, startTime)
 	if err != nil {
 		log.Printf("ошибка чтения соседних записей табеля: %v", err)
 		a.auditFailF(r, s.User, "create", "work_entry", "db_error: %v", err)
@@ -501,14 +508,28 @@ func (a *App) addWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 		DurationMinutes: durationMinutes,
 		Comment:         comment,
 	}
-	id, err := addWorkEntry(a.db, entry)
+	id, err := addWorkEntryTx(tx, entry)
 	if err != nil {
+		if errors.Is(err, errWorkEntryDuplicate) {
+			a.auditFail(r, s.User, "create",
+				"work_entry(employee_id="+strconv.FormatInt(employeeID, 10)+
+					", date="+workDate+", start="+startTime+")",
+				"duplicate_start_time")
+			reRenderWithError("Запись с таким временем начала уже существует")
+			return
+		}
 		if errors.Is(err, errWorkEntryInvalidRef) {
 			a.auditFail(r, s.User, "create", "work_entry", "invalid_ref")
 			reRenderWithError("Некорректная ссылка на сотрудника или проект")
 			return
 		}
 		log.Printf("ошибка вставки записи табеля: %v", err)
+		a.auditFailF(r, s.User, "create", "work_entry", "db_error: %v", err)
+		reRenderWithError("Не удалось сохранить запись")
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		log.Printf("ошибка фиксации транзакции: %v", err)
 		a.auditFailF(r, s.User, "create", "work_entry", "db_error: %v", err)
 		reRenderWithError("Не удалось сохранить запись")
 		return
@@ -661,7 +682,15 @@ func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 		reRenderWithError("Выбранный объект/проект не найден")
 		return
 	}
-	dup, err := workEntryExistsAt(a.db, existing.EmployeeID, id, workDate, startTime)
+	tx, err := a.db.Begin()
+	if err != nil {
+		log.Printf("ошибка начала транзакции: %v", err)
+		a.auditFailF(r, s.User, "update", "work_entry(id="+idStr+")", "db_error: %v", err)
+		reRenderWithError("Не удалось сохранить изменения")
+		return
+	}
+	defer tx.Rollback()
+	dup, err := workEntryExistsAtTx(tx, existing.EmployeeID, id, workDate, startTime)
 	if err != nil {
 		log.Printf("ошибка проверки дубликата записи: %v", err)
 		a.auditFailF(r, s.User, "update", "work_entry(id="+idStr+")", "db_error: %v", err)
@@ -676,7 +705,7 @@ func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 		reRenderWithError("Запись с таким временем начала уже существует")
 		return
 	}
-	prev, next, err := getPrevAndNextWorkEntries(a.db, existing.EmployeeID, id, workDate, startTime)
+	prev, next, err := getPrevAndNextWorkEntriesTx(tx, existing.EmployeeID, id, workDate, startTime)
 	if err != nil {
 		log.Printf("ошибка чтения соседних записей табеля: %v", err)
 		a.auditFailF(r, s.User, "update", "work_entry(id="+idStr+")", "db_error: %v", err)
@@ -741,8 +770,16 @@ func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 		DurationMinutes: durationMinutes,
 		Comment:         comment,
 	}
-	err = updateWorkEntry(a.db, entry)
+	err = updateWorkEntryTx(tx, entry)
 	if err != nil {
+		if errors.Is(err, errWorkEntryDuplicate) {
+			a.auditFail(r, s.User, "update",
+				"work_entry(id="+idStr+", employee_id="+strconv.FormatInt(existing.EmployeeID, 10)+
+					", date="+workDate+", start="+startTime+")",
+				"duplicate_start_time")
+			reRenderWithError("Запись с таким временем начала уже существует")
+			return
+		}
 		if errors.Is(err, errWorkEntryInvalidRef) {
 			a.auditFail(r, s.User, "update", "work_entry(id="+idStr+")", "invalid_ref")
 			reRenderWithError("Некорректная ссылка на проект")
@@ -753,6 +790,12 @@ func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		log.Printf("ошибка обновления записи табеля: %v", err)
+		a.auditFailF(r, s.User, "update", "work_entry(id="+idStr+")", "db_error: %v", err)
+		reRenderWithError("Не удалось сохранить изменения")
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		log.Printf("ошибка фиксации транзакции: %v", err)
 		a.auditFailF(r, s.User, "update", "work_entry(id="+idStr+")", "db_error: %v", err)
 		reRenderWithError("Не удалось сохранить изменения")
 		return
@@ -975,74 +1018,4 @@ func targetWorkEntry(w *WorkEntry) string {
 		", date=" + w.WorkDate +
 		", start=" + w.StartTime +
 		", duration_min=" + strconv.FormatInt(w.DurationMinutes, 10) + ")"
-}
-
-func workEntryExistsAt(db *sql.DB, employeeID, excludeID int64, workDate, startTime string) (bool, error) {
-	var exists int
-	err := db.QueryRow(`
-		SELECT 1 FROM work_entries
-		WHERE employee_id = ? AND id <> ? AND work_date = ? AND start_time = ?
-		LIMIT 1
-	`, employeeID, excludeID, workDate, startTime).Scan(&exists)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return true, nil
-}
-
-func getPrevWorkEntry(db *sql.DB, employeeID, excludeID int64, workDate, startTime string) (*WorkEntry, error) {
-	var w WorkEntry
-	err := db.QueryRow(`
-		SELECT w.id, w.employee_id, e.login, w.project_id, p.name, p.code,
-		       w.work_date, w.start_time, w.duration_minutes, w.comment
-		FROM work_entries w
-		JOIN employees e ON e.id = w.employee_id
-		JOIN projects  p ON p.id = w.project_id
-		WHERE w.employee_id = ? AND w.id <> ?
-		  AND (w.work_date < ? OR (w.work_date = ? AND w.start_time < ?))
-		ORDER BY w.work_date DESC, w.start_time DESC, w.id DESC
-		LIMIT 1
-	`, employeeID, excludeID, workDate, workDate, startTime).Scan(
-		&w.ID, &w.EmployeeID, &w.EmployeeLogin, &w.ProjectID,
-		&w.ProjectName, &w.ProjectCode, &w.WorkDate, &w.StartTime,
-		&w.DurationMinutes, &w.Comment)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &w, nil
-}
-
-func getPrevAndNextWorkEntries(db *sql.DB, employeeID, excludeID int64, workDate, startTime string) (prev, next *WorkEntry, err error) {
-	prev, err = getPrevWorkEntry(db, employeeID, excludeID, workDate, startTime)
-	if err != nil {
-		return nil, nil, err
-	}
-	var n WorkEntry
-	err = db.QueryRow(`
-		SELECT w.id, w.employee_id, e.login, w.project_id, p.name, p.code,
-		       w.work_date, w.start_time, w.duration_minutes, w.comment
-		FROM work_entries w
-		JOIN employees e ON e.id = w.employee_id
-		JOIN projects  p ON p.id = w.project_id
-		WHERE w.employee_id = ? AND w.id <> ?
-		  AND (w.work_date > ? OR (w.work_date = ? AND w.start_time > ?))
-		ORDER BY w.work_date ASC, w.start_time ASC, w.id ASC
-		LIMIT 1
-	`, employeeID, excludeID, workDate, workDate, startTime).Scan(
-		&n.ID, &n.EmployeeID, &n.EmployeeLogin, &n.ProjectID,
-		&n.ProjectName, &n.ProjectCode, &n.WorkDate, &n.StartTime,
-		&n.DurationMinutes, &n.Comment)
-	if errors.Is(err, sql.ErrNoRows) {
-		return prev, nil, nil
-	}
-	if err != nil {
-		return nil, nil, err
-	}
-	return prev, &n, nil
 }
