@@ -1576,12 +1576,14 @@ func (a *App) exportGroupsCSVHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	cw := csv.NewWriter(w)
 	cw.Comma = ';'
-	if err := cw.Write([]string{"Наименование", "Количество сотрудников"}); err != nil {
+	if err := cw.Write([]string{"№", "ID", "Наименование", "Количество сотрудников"}); err != nil {
 		log.Printf("экспорт отделов (csv): ошибка заголовка: %v", err)
 		return
 	}
-	for _, g := range groups {
+	for idx, g := range groups {
 		if err := cw.Write([]string{
+			strconv.Itoa(idx + 1),
+			strconv.FormatInt(g.ID, 10),
 			sanitizeCSVCell(g.Name),
 			strconv.FormatInt(g.EmployeeCount, 10),
 		}); err != nil {
@@ -1658,34 +1660,45 @@ func buildGroupsWorkbookXML() string {
 func buildGroupsSheetXML(groups []Group) string {
 	maxName := len([]rune("Наименование"))
 	maxCount := len([]rune("Количество сотрудников"))
+	maxID := len([]rune("ID"))
 	for _, g := range groups {
 		if n := len([]rune(g.Name)); n > maxName {
 			maxName = n
 		}
+		if n := len(strconv.FormatInt(g.ID, 10)); n > maxID {
+			maxID = n
+		}
 	}
 	if maxName > 100 {
 		maxName = 100
+	}
+	if maxID > 20 {
+		maxID = 20
 	}
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
 	b.WriteString(`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`)
 	b.WriteString(`<cols>`)
 	b.WriteString(`<col min="1" max="1" width="8" customWidth="1"/>`)
-	fmt.Fprintf(&b, `<col min="2" max="2" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxName))
-	fmt.Fprintf(&b, `<col min="3" max="3" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxCount))
+	fmt.Fprintf(&b, `<col min="2" max="2" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxID))
+	fmt.Fprintf(&b, `<col min="3" max="3" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxName))
+	fmt.Fprintf(&b, `<col min="4" max="4" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxCount))
 	b.WriteString(`</cols>`)
 	b.WriteString(`<sheetData>`)
 	headerCells := []cell{
 		{v: "№", style: 3, hasStyle: true},
+		{v: "ID", style: 9, hasStyle: true},
 		{v: "Наименование", style: 9, hasStyle: true},
 		{v: "Количество сотрудников", style: 9, hasStyle: true},
 	}
 	writeRow(&b, 1, headerCells, 3, true)
 	rowNum := 2
 	for idx, g := range groups {
+		idVal := float64(g.ID)
 		countVal := float64(g.EmployeeCount)
 		cells := []cell{
 			{v: strconv.Itoa(idx + 1), style: 11, hasStyle: true},
+			{style: 11, hasStyle: true, numeric: &idVal},
 			{v: g.Name, style: 8, hasStyle: true},
 			{style: 8, hasStyle: true, numeric: &countVal},
 		}
@@ -1713,12 +1726,14 @@ func (a *App) exportProjectsCSVHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	cw := csv.NewWriter(w)
 	cw.Comma = ';'
-	if err := cw.Write([]string{"Наименование", "Кодовое обозначение (шифр)", "Ключевое слово"}); err != nil {
+	if err := cw.Write([]string{"№", "ID", "Наименование", "Кодовое обозначение (шифр)", "Ключевое слово"}); err != nil {
 		log.Printf("экспорт проектов (csv): ошибка заголовка: %v", err)
 		return
 	}
-	for _, p := range projects {
+	for idx, p := range projects {
 		if err := cw.Write([]string{
+			strconv.Itoa(idx + 1),
+			strconv.FormatInt(p.ID, 10),
 			sanitizeCSVCell(p.Name),
 			sanitizeCSVCell(p.Code),
 			sanitizeCSVCell(p.Keyword),
@@ -1797,6 +1812,7 @@ func buildProjectsSheetXML(projects []Project) string {
 	maxName := len([]rune("Наименование"))
 	maxCode := len([]rune("Кодовое обозначение (шифр)"))
 	maxKeyword := len([]rune("Ключевое слово"))
+	maxID := len([]rune("ID"))
 	for _, p := range projects {
 		if n := len([]rune(p.Name)); n > maxName {
 			maxName = n
@@ -1806,6 +1822,9 @@ func buildProjectsSheetXML(projects []Project) string {
 		}
 		if n := len([]rune(p.Keyword)); n > maxKeyword {
 			maxKeyword = n
+		}
+		if n := len(strconv.FormatInt(p.ID, 10)); n > maxID {
+			maxID = n
 		}
 	}
 	if maxName > 100 {
@@ -1817,18 +1836,23 @@ func buildProjectsSheetXML(projects []Project) string {
 	if maxKeyword > 100 {
 		maxKeyword = 100
 	}
+	if maxID > 20 {
+		maxID = 20
+	}
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
 	b.WriteString(`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`)
 	b.WriteString(`<cols>`)
 	b.WriteString(`<col min="1" max="1" width="8" customWidth="1"/>`)
-	fmt.Fprintf(&b, `<col min="2" max="2" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxName))
-	fmt.Fprintf(&b, `<col min="3" max="3" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxCode))
-	fmt.Fprintf(&b, `<col min="4" max="4" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxKeyword))
+	fmt.Fprintf(&b, `<col min="2" max="2" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxID))
+	fmt.Fprintf(&b, `<col min="3" max="3" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxName))
+	fmt.Fprintf(&b, `<col min="4" max="4" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxCode))
+	fmt.Fprintf(&b, `<col min="5" max="5" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxKeyword))
 	b.WriteString(`</cols>`)
 	b.WriteString(`<sheetData>`)
 	headerCells := []cell{
 		{v: "№", style: 3, hasStyle: true},
+		{v: "ID", style: 9, hasStyle: true},
 		{v: "Наименование", style: 9, hasStyle: true},
 		{v: "Кодовое обозначение (шифр)", style: 9, hasStyle: true},
 		{v: "Ключевое слово", style: 9, hasStyle: true},
@@ -1836,8 +1860,10 @@ func buildProjectsSheetXML(projects []Project) string {
 	writeRow(&b, 1, headerCells, 3, true)
 	rowNum := 2
 	for idx, p := range projects {
+		idVal := float64(p.ID)
 		cells := []cell{
 			{v: strconv.Itoa(idx + 1), style: 11, hasStyle: true},
+			{style: 11, hasStyle: true, numeric: &idVal},
 			{v: p.Name, style: 8, hasStyle: true},
 			{v: p.Code, style: 8, hasStyle: true},
 			{v: p.Keyword, style: 8, hasStyle: true},
