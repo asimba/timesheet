@@ -581,6 +581,7 @@ func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 				StartTime:  startTime,
 				Comment:    comment,
 			},
+			EditWorkEnd:       endTime,
 			EditWorkDurationH: durHStr,
 			EditWorkDurationM: durMStr,
 			EditWorkMode:      mode,

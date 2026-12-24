@@ -297,6 +297,7 @@ type TimesheetsData struct {
 
 	EditWork          *WorkEntry
 	EditWorkError     string
+	EditWorkEnd       string
 	EditWorkDurationH string
 	EditWorkDurationM string
 	EditWorkMode      string
