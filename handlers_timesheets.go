@@ -396,6 +396,12 @@ func (a *App) addWorkEntryHandler(w http.ResponseWriter, r *http.Request, s Sess
 		reRenderWithError("Сотрудник не найден")
 		return
 	}
+	durationMinutes, errMsg := computeDurationMinutes(startTime, mode, endTime, durHStr, durMStr)
+	if errMsg != "" {
+		a.auditFail(r, s.User, "create", "work_entry", "invalid_duration")
+		reRenderWithError(errMsg)
+		return
+	}
 	tx, err := a.db.Begin()
 	if err != nil {
 		log.Printf("ошибка начала транзакции: %v", err)
@@ -404,11 +410,15 @@ func (a *App) addWorkEntryHandler(w http.ResponseWriter, r *http.Request, s Sess
 		return
 	}
 	defer tx.Rollback()
+	rollbackAndRender := func(msg string) {
+		tx.Rollback()
+		reRenderWithError(msg)
+	}
 	dup, err := workEntryExistsAtTx(tx, employeeID, 0, workDate, startTime)
 	if err != nil {
 		log.Printf("ошибка проверки дубликата записи: %v", err)
 		a.auditFailF(r, s.User, "create", "work_entry", "db_error: %v", err)
-		reRenderWithError("Не удалось проверить запись")
+		rollbackAndRender("Не удалось проверить запись")
 		return
 	}
 	if dup {
@@ -416,20 +426,14 @@ func (a *App) addWorkEntryHandler(w http.ResponseWriter, r *http.Request, s Sess
 			"work_entry(employee_id="+strconv.FormatInt(employeeID, 10)+
 				", date="+workDate+", start="+startTime+")",
 			"duplicate_start_time")
-		reRenderWithError("Запись с таким временем начала уже существует")
+		rollbackAndRender("Запись с таким временем начала уже существует")
 		return
 	}
 	prev, next, err := getPrevAndNextWorkEntriesTx(tx, employeeID, 0, workDate, startTime)
 	if err != nil {
 		log.Printf("ошибка чтения соседних записей табеля: %v", err)
 		a.auditFailF(r, s.User, "create", "work_entry", "db_error: %v", err)
-		reRenderWithError("Не удалось проверить соседние записи")
-		return
-	}
-	durationMinutes, errMsg := computeDurationMinutes(startTime, mode, endTime, durHStr, durMStr)
-	if errMsg != "" {
-		a.auditFail(r, s.User, "create", "work_entry", "invalid_duration")
-		reRenderWithError(errMsg)
+		rollbackAndRender("Не удалось проверить соседние записи")
 		return
 	}
 	newStartMin, _ := parseHHMM(startTime)
@@ -443,7 +447,7 @@ func (a *App) addWorkEntryHandler(w http.ResponseWriter, r *http.Request, s Sess
 					"work_entry(employee_id="+strconv.FormatInt(employeeID, 10)+
 						", date="+workDate+", start="+startTime+")",
 					"overlaps_previous")
-				reRenderWithError("Новая запись пересекается по времени с предыдущей (" +
+				rollbackAndRender("Новая запись пересекается по времени с предыдущей (" +
 					prev.WorkDate + " " + prev.StartTime + ", длительность " +
 					strconv.FormatInt(prev.DurationMinutes, 10) + " мин.)")
 				return
@@ -457,7 +461,7 @@ func (a *App) addWorkEntryHandler(w http.ResponseWriter, r *http.Request, s Sess
 				"work_entry(employee_id="+strconv.FormatInt(employeeID, 10)+
 					", date="+workDate+", start="+startTime+")",
 				"overlaps_next")
-			reRenderWithError("Новая запись пересекается по времени со следующей (" +
+			rollbackAndRender("Новая запись пересекается по времени со следующей (" +
 				next.WorkDate + " " + next.StartTime + ")")
 			return
 		}
@@ -477,17 +481,17 @@ func (a *App) addWorkEntryHandler(w http.ResponseWriter, r *http.Request, s Sess
 				"work_entry(employee_id="+strconv.FormatInt(employeeID, 10)+
 					", date="+workDate+", start="+startTime+")",
 				"duplicate_start_time")
-			reRenderWithError("Запись с таким временем начала уже существует")
+			rollbackAndRender("Запись с таким временем начала уже существует")
 			return
 		}
 		if errors.Is(err, errWorkEntryInvalidRef) {
 			a.auditFail(r, s.User, "create", "work_entry", "invalid_ref")
-			reRenderWithError("Некорректная ссылка на сотрудника или проект")
+			rollbackAndRender("Некорректная ссылка на сотрудника или проект")
 			return
 		}
 		log.Printf("ошибка вставки записи табеля: %v", err)
 		a.auditFailF(r, s.User, "create", "work_entry", "db_error: %v", err)
-		reRenderWithError("Не удалось сохранить запись")
+		rollbackAndRender("Не удалось сохранить запись")
 		return
 	}
 	if err := tx.Commit(); err != nil {
@@ -635,6 +639,12 @@ func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request, s Ses
 		reRenderWithError("Выбранный объект/проект не найден")
 		return
 	}
+	durationMinutes, errMsg := computeDurationMinutes(startTime, mode, endTime, durHStr, durMStr)
+	if errMsg != "" {
+		a.auditFail(r, s.User, "update", "work_entry(id="+idStr+")", "invalid_duration")
+		reRenderWithError(errMsg)
+		return
+	}
 	tx, err := a.db.Begin()
 	if err != nil {
 		log.Printf("ошибка начала транзакции: %v", err)
@@ -643,11 +653,15 @@ func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request, s Ses
 		return
 	}
 	defer tx.Rollback()
+	rollbackAndRender := func(msg string) {
+		tx.Rollback()
+		reRenderWithError(msg)
+	}
 	dup, err := workEntryExistsAtTx(tx, existing.EmployeeID, id, workDate, startTime)
 	if err != nil {
 		log.Printf("ошибка проверки дубликата записи: %v", err)
 		a.auditFailF(r, s.User, "update", "work_entry(id="+idStr+")", "db_error: %v", err)
-		reRenderWithError("Не удалось проверить запись")
+		rollbackAndRender("Не удалось проверить запись")
 		return
 	}
 	if dup {
@@ -655,20 +669,14 @@ func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request, s Ses
 			"work_entry(id="+idStr+", employee_id="+strconv.FormatInt(existing.EmployeeID, 10)+
 				", date="+workDate+", start="+startTime+")",
 			"duplicate_start_time")
-		reRenderWithError("Запись с таким временем начала уже существует")
+		rollbackAndRender("Запись с таким временем начала уже существует")
 		return
 	}
 	prev, next, err := getPrevAndNextWorkEntriesTx(tx, existing.EmployeeID, id, workDate, startTime)
 	if err != nil {
 		log.Printf("ошибка чтения соседних записей табеля: %v", err)
 		a.auditFailF(r, s.User, "update", "work_entry(id="+idStr+")", "db_error: %v", err)
-		reRenderWithError("Не удалось проверить соседние записи")
-		return
-	}
-	durationMinutes, errMsg := computeDurationMinutes(startTime, mode, endTime, durHStr, durMStr)
-	if errMsg != "" {
-		a.auditFail(r, s.User, "update", "work_entry(id="+idStr+")", "invalid_duration")
-		reRenderWithError(errMsg)
+		rollbackAndRender("Не удалось проверить соседние записи")
 		return
 	}
 	newStartMin, _ := parseHHMM(startTime)
@@ -679,7 +687,7 @@ func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request, s Ses
 			prevEndMin := prevStartMin + int(prev.DurationMinutes)
 			if newStartMin < prevEndMin {
 				a.auditFail(r, s.User, "update", "work_entry(id="+idStr+")", "overlaps_previous")
-				reRenderWithError("Запись пересекается по времени с предыдущей (" +
+				rollbackAndRender("Запись пересекается по времени с предыдущей (" +
 					prev.WorkDate + " " + prev.StartTime + ", длительность " +
 					strconv.FormatInt(prev.DurationMinutes, 10) + " мин.)")
 				return
@@ -690,7 +698,7 @@ func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request, s Ses
 		nextStartMin, ok := parseHHMM(next.StartTime)
 		if ok && newEndMin > nextStartMin {
 			a.auditFail(r, s.User, "update", "work_entry(id="+idStr+")", "overlaps_next")
-			reRenderWithError("Запись пересекается по времени со следующей (" +
+			rollbackAndRender("Запись пересекается по времени со следующей (" +
 				next.WorkDate + " " + next.StartTime + ")")
 			return
 		}
@@ -711,12 +719,12 @@ func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request, s Ses
 				"work_entry(id="+idStr+", employee_id="+strconv.FormatInt(existing.EmployeeID, 10)+
 					", date="+workDate+", start="+startTime+")",
 				"duplicate_start_time")
-			reRenderWithError("Запись с таким временем начала уже существует")
+			rollbackAndRender("Запись с таким временем начала уже существует")
 			return
 		}
 		if errors.Is(err, errWorkEntryInvalidRef) {
 			a.auditFail(r, s.User, "update", "work_entry(id="+idStr+")", "invalid_ref")
-			reRenderWithError("Некорректная ссылка на проект")
+			rollbackAndRender("Некорректная ссылка на проект")
 			return
 		}
 		if errors.Is(err, errWorkEntryNotFound) {
@@ -725,7 +733,7 @@ func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request, s Ses
 		}
 		log.Printf("ошибка обновления записи табеля: %v", err)
 		a.auditFailF(r, s.User, "update", "work_entry(id="+idStr+")", "db_error: %v", err)
-		reRenderWithError("Не удалось сохранить изменения")
+		rollbackAndRender("Не удалось сохранить изменения")
 		return
 	}
 	if err := tx.Commit(); err != nil {
