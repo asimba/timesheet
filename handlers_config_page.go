@@ -26,12 +26,7 @@ func (a *App) renderConfigError(w http.ResponseWriter, r *http.Request, user str
 		mutate)
 }
 
-func (a *App) configPageHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := sessionFromContext(r)
-	if !ok {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
-	}
+func (a *App) configPageHandler(w http.ResponseWriter, r *http.Request, s Session) {
 	user := s.User
 	params := configParamsFromQuery(r)
 	isAjax := strings.Contains(r.Header.Get("Accept"), "application/json") ||

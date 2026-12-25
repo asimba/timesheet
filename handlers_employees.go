@@ -11,17 +11,8 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-func (a *App) addEmployeeHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := sessionFromContext(r)
-	if !ok {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
-	}
+func (a *App) addEmployeeHandler(w http.ResponseWriter, r *http.Request, s Session) {
 	user := s.User
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
-		return
-	}
 	params := configParamsFromQuery(r)
 	login := strings.TrimSpace(r.FormValue("login"))
 	password := r.FormValue("password")
@@ -150,17 +141,8 @@ func (a *App) addEmployee(e Employee, password string) error {
 	return nil
 }
 
-func (a *App) editEmployeeHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := sessionFromContext(r)
-	if !ok {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
-	}
+func (a *App) editEmployeeHandler(w http.ResponseWriter, r *http.Request, s Session) {
 	user := s.User
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
-		return
-	}
 	params := configParamsFromQuery(r)
 	idStr := strings.TrimSpace(r.FormValue("id"))
 	id, err := strconv.ParseInt(idStr, 10, 64)
@@ -287,17 +269,8 @@ func (a *App) editEmployeeHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (a *App) deleteEmployeeHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := sessionFromContext(r)
-	if !ok {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
-	}
+func (a *App) deleteEmployeeHandler(w http.ResponseWriter, r *http.Request, s Session) {
 	user := s.User
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
-		return
-	}
 	params := configParamsFromQuery(r)
 	idStr := strings.TrimSpace(r.FormValue("id"))
 	id, err := strconv.ParseInt(idStr, 10, 64)
@@ -354,17 +327,8 @@ func (a *App) deleteEmployeeHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (a *App) killEmployeeSessionsHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := sessionFromContext(r)
-	if !ok {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
-	}
+func (a *App) killEmployeeSessionsHandler(w http.ResponseWriter, r *http.Request, s Session) {
 	user := s.User
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
-		return
-	}
 	params := configParamsFromQuery(r)
 	idStr := strings.TrimSpace(r.FormValue("id"))
 	id, err := strconv.ParseInt(idStr, 10, 64)
@@ -411,12 +375,7 @@ func parseOrZero(s string) int64 {
 	return n
 }
 
-func (a *App) generatePasswordHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := sessionFromContext(r)
-	if !ok {
-		http.Error(w, "Forbidden", http.StatusForbidden)
-		return
-	}
+func (a *App) generatePasswordHandler(w http.ResponseWriter, r *http.Request, s Session) {
 	user := s.User
 	if r.Method != http.MethodGet {
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
@@ -447,12 +406,7 @@ func (a *App) generatePasswordHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (a *App) nextEmployeeIDHandler(w http.ResponseWriter, r *http.Request) {
-	_, ok := sessionFromContext(r)
-	if !ok {
-		http.Error(w, "Forbidden", http.StatusForbidden)
-		return
-	}
+func (a *App) nextEmployeeIDHandler(w http.ResponseWriter, r *http.Request, s Session) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return

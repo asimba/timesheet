@@ -72,25 +72,9 @@ func setAttachmentHeaders(w http.ResponseWriter, filename string, contentLength 
 	w.Header().Set("Content-Length", strconv.Itoa(contentLength))
 	w.Header().Set("Cache-Control", "no-store")
 }
-func exportAccess(w http.ResponseWriter, r *http.Request, requireAdmin bool) (Session, bool) {
-	s, ok := sessionFromContext(r)
-	if !ok {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return Session{}, false
-	}
-	if requireAdmin && s.Role != RoleAdmin {
-		http.Error(w, "Forbidden", http.StatusForbidden)
-		return Session{}, false
-	}
+func (a *App) exportTimesheetsHandler(w http.ResponseWriter, r *http.Request, s Session) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
-		return Session{}, false
-	}
-	return s, true
-}
-func (a *App) exportTimesheetsHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := exportAccess(w, r, false)
-	if !ok {
 		return
 	}
 	employeeID := s.EmployeeID
@@ -192,9 +176,9 @@ func (a *App) exportTimesheetsHandler(w http.ResponseWriter, r *http.Request) {
 	a.auditOK(r, s.User, "export_timesheets",
 		targetEmployee(emp.ID, emp.Login)+" scope="+scope+" month="+worksMonth)
 }
-func (a *App) groupStatsExportHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := exportAccess(w, r, true)
-	if !ok {
+func (a *App) groupStatsExportHandler(w http.ResponseWriter, r *http.Request, s Session) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	idStr := strings.TrimSpace(r.URL.Query().Get("group_id"))
@@ -274,9 +258,9 @@ func (a *App) groupStatsExportHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	a.auditOK(r, s.User, "export_group_stats", targetGroup(group.ID, group.Name)+" scope="+scope)
 }
-func (a *App) employeeStatsExportHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := exportAccess(w, r, true)
-	if !ok {
+func (a *App) employeeStatsExportHandler(w http.ResponseWriter, r *http.Request, s Session) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	idStr := strings.TrimSpace(r.URL.Query().Get("group_id"))
@@ -356,9 +340,9 @@ func (a *App) employeeStatsExportHandler(w http.ResponseWriter, r *http.Request)
 	}
 	a.auditOK(r, s.User, "export_employee_stats", targetGroup(group.ID, group.Name)+" scope="+scope)
 }
-func (a *App) projectStatsExportHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := exportAccess(w, r, true)
-	if !ok {
+func (a *App) projectStatsExportHandler(w http.ResponseWriter, r *http.Request, s Session) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	idStr := strings.TrimSpace(r.URL.Query().Get("project_id"))
@@ -1181,9 +1165,9 @@ const rootRelsXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
 </Relationships>`
-func (a *App) individualEmployeeStatsExportHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := exportAccess(w, r, true)
-	if !ok {
+func (a *App) individualEmployeeStatsExportHandler(w http.ResponseWriter, r *http.Request, s Session) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	idStr := strings.TrimSpace(r.URL.Query().Get("employee_id"))
@@ -1382,9 +1366,9 @@ func buildIndividualEmployeeStatsSheetXML(groupName, empName, worksMonth string,
 	b.WriteString(`</worksheet>`)
 	return b.String()
 }
-func (a *App) exportEmployeesCSVHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := exportAccess(w, r, true)
-	if !ok {
+func (a *App) exportEmployeesCSVHandler(w http.ResponseWriter, r *http.Request, s Session) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	employees, err := listEmployees(a.db, "last_name", "asc", 0, "")
@@ -1422,9 +1406,9 @@ func (a *App) exportEmployeesCSVHandler(w http.ResponseWriter, r *http.Request) 
 	}
 	a.auditOK(r, s.User, "export_employees_csv", "employees(count="+strconv.Itoa(len(employees))+")")
 }
-func (a *App) exportEmployeesXLSXHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := exportAccess(w, r, true)
-	if !ok {
+func (a *App) exportEmployeesXLSXHandler(w http.ResponseWriter, r *http.Request, s Session) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	employees, err := listEmployees(a.db, "last_name", "asc", 0, "")
@@ -1559,9 +1543,9 @@ func buildEmployeesSheetXML(employees []Employee) string {
 	b.WriteString(`</worksheet>`)
 	return b.String()
 }
-func (a *App) exportGroupsCSVHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := exportAccess(w, r, true)
-	if !ok {
+func (a *App) exportGroupsCSVHandler(w http.ResponseWriter, r *http.Request, s Session) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	groups, err := listGroups(a.db, "asc")
@@ -1597,9 +1581,9 @@ func (a *App) exportGroupsCSVHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	a.auditOK(r, s.User, "export_groups_csv", "groups(count="+strconv.Itoa(len(groups))+")")
 }
-func (a *App) exportGroupsXLSXHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := exportAccess(w, r, true)
-	if !ok {
+func (a *App) exportGroupsXLSXHandler(w http.ResponseWriter, r *http.Request, s Session) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	groups, err := listGroups(a.db, "asc")
@@ -1709,9 +1693,9 @@ func buildGroupsSheetXML(groups []Group) string {
 	b.WriteString(`</worksheet>`)
 	return b.String()
 }
-func (a *App) exportProjectsCSVHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := exportAccess(w, r, true)
-	if !ok {
+func (a *App) exportProjectsCSVHandler(w http.ResponseWriter, r *http.Request, s Session) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	projects, err := listProjects(a.db, "name", "asc", "")
@@ -1748,9 +1732,9 @@ func (a *App) exportProjectsCSVHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	a.auditOK(r, s.User, "export_projects_csv", "projects(count="+strconv.Itoa(len(projects))+")")
 }
-func (a *App) exportProjectsXLSXHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := exportAccess(w, r, true)
-	if !ok {
+func (a *App) exportProjectsXLSXHandler(w http.ResponseWriter, r *http.Request, s Session) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	projects, err := listProjects(a.db, "name", "asc", "")

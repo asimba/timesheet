@@ -8,17 +8,8 @@ import (
 	"strings"
 )
 
-func (a *App) addProjectHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := sessionFromContext(r)
-	if !ok {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
-	}
+func (a *App) addProjectHandler(w http.ResponseWriter, r *http.Request, s Session) {
 	user := s.User
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
-		return
-	}
 	params := configParamsFromQuery(r)
 	name := strings.TrimSpace(r.FormValue("name"))
 	code := strings.TrimSpace(r.FormValue("code"))
@@ -72,17 +63,8 @@ func (a *App) addProjectHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (a *App) editProjectHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := sessionFromContext(r)
-	if !ok {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
-	}
+func (a *App) editProjectHandler(w http.ResponseWriter, r *http.Request, s Session) {
 	user := s.User
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
-		return
-	}
 	params := configParamsFromQuery(r)
 	idStr := strings.TrimSpace(r.FormValue("id"))
 	id, err := strconv.ParseInt(idStr, 10, 64)
@@ -148,17 +130,8 @@ func (a *App) editProjectHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (a *App) deleteProjectHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := sessionFromContext(r)
-	if !ok {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
-	}
+func (a *App) deleteProjectHandler(w http.ResponseWriter, r *http.Request, s Session) {
 	user := s.User
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
-		return
-	}
 	params := configParamsFromQuery(r)
 	idStr := strings.TrimSpace(r.FormValue("id"))
 	id, err := strconv.ParseInt(idStr, 10, 64)

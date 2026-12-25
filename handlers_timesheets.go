@@ -75,12 +75,7 @@ func (a *App) loadWorksMonthData(employeeID int64, month string) (*worksMonthDat
 	return out, nil
 }
 
-func (a *App) timesheetsHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := sessionFromContext(r)
-	if !ok {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
-	}
+func (a *App) timesheetsHandler(w http.ResponseWriter, r *http.Request, s Session) {
 	if r.URL.Query().Get("partial") == "works" {
 		worksMonth := normalizeWorksMonth(r.URL.Query().Get("works_month"))
 		a.writeWorksPartial(w, r, s, worksMonth)
@@ -280,16 +275,7 @@ func (a *App) writeWorksPartial(w http.ResponseWriter, r *http.Request, s Sessio
 	}
 }
 
-func (a *App) addWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := sessionFromContext(r)
-	if !ok {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
-	}
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
-		return
-	}
+func (a *App) addWorkEntryHandler(w http.ResponseWriter, r *http.Request, s Session) {
 	employeeID := s.EmployeeID
 	if s.Role == RoleAdmin {
 		idStr := strings.TrimSpace(r.FormValue("employee_id"))
@@ -519,16 +505,7 @@ func (a *App) addWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, redirect, http.StatusSeeOther)
 }
 
-func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := sessionFromContext(r)
-	if !ok {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
-	}
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
-		return
-	}
+func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request, s Session) {
 	idStr := strings.TrimSpace(r.FormValue("id"))
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil || id <= 0 {
@@ -766,16 +743,7 @@ func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, redirect, http.StatusSeeOther)
 }
 
-func (a *App) deleteWorkEntryHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := sessionFromContext(r)
-	if !ok {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
-	}
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
-		return
-	}
+func (a *App) deleteWorkEntryHandler(w http.ResponseWriter, r *http.Request, s Session) {
 	idStr := strings.TrimSpace(r.FormValue("id"))
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil || id <= 0 {

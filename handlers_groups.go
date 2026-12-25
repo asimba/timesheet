@@ -55,17 +55,8 @@ func configRedirectURL(p configParams) string {
 	return "/config?" + v.Encode()
 }
 
-func (a *App) addGroupHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := sessionFromContext(r)
-	if !ok {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
-	}
+func (a *App) addGroupHandler(w http.ResponseWriter, r *http.Request, s Session) {
 	user := s.User
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
-		return
-	}
 	params := configParamsFromQuery(r)
 	name := strings.TrimSpace(r.FormValue("name"))
 	target := targetGroup(0, name)
@@ -99,17 +90,8 @@ func (a *App) addGroupHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (a *App) editGroupHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := sessionFromContext(r)
-	if !ok {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
-	}
+func (a *App) editGroupHandler(w http.ResponseWriter, r *http.Request, s Session) {
 	user := s.User
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
-		return
-	}
 	params := configParamsFromQuery(r)
 	idStr := strings.TrimSpace(r.FormValue("id"))
 	id, err := strconv.ParseInt(idStr, 10, 64)
@@ -158,17 +140,8 @@ func (a *App) editGroupHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (a *App) deleteGroupHandler(w http.ResponseWriter, r *http.Request) {
-	s, ok := sessionFromContext(r)
-	if !ok {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
-	}
+func (a *App) deleteGroupHandler(w http.ResponseWriter, r *http.Request, s Session) {
 	user := s.User
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
-		return
-	}
 	params := configParamsFromQuery(r)
 	idStr := strings.TrimSpace(r.FormValue("id"))
 	id, err := strconv.ParseInt(idStr, 10, 64)

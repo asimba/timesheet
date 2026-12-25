@@ -1,18 +1,22 @@
 package main
 
 import (
+	"errors"
+	"log"
 	"net/http"
 	"time"
 )
 
 const exportWriteTimeout = 10 * time.Minute
 
-func withExportWriteTimeout(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
+func withExportWriteTimeout(next authedHandler) authedHandler {
+	return func(w http.ResponseWriter, r *http.Request, s Session) {
 		rc := http.NewResponseController(w)
 		if err := rc.SetWriteDeadline(time.Now().Add(exportWriteTimeout)); err != nil {
-			// не удалось установить дедлайн — работаем с дефолтным
+			if !errors.Is(err, http.ErrNotSupported) {
+				log.Printf("withExportWriteTimeout: не удалось установить write deadline: %v", err)
+			}
 		}
-		next(w, r)
+		next(w, r, s)
 	}
 }
