@@ -67,7 +67,7 @@ func (a *App) makeBackup() error {
 	}
 	if a.cfg.backupSQLDumpEnabled() {
 		dumpPath := filepath.Join(a.cfg.BackupDir, fmt.Sprintf("%s.%s.sql", stem, ts))
-		if err := a.makeSQLDump(dumpPath); err != nil {
+		if err := a.makeSQLDumpFromFile(dst, dumpPath); err != nil {
 			log.Printf("резервирование БД: не удалось создать SQL-дамп %q: %v", dumpPath, err)
 		} else if st, err := os.Stat(dumpPath); err == nil {
 			log.Printf("SQL-дамп БД создан: %s (%d байт)", dumpPath, st.Size())
@@ -81,20 +81,33 @@ func (a *App) makeBackup() error {
 	return nil
 }
 
-func (a *App) makeSQLDump(dst string) error {
+func (a *App) makeSQLDumpFromFile(srcPath, dst string) error {
+	db, err := sql.Open("sqlite", "file:"+srcPath+"?mode=ro")
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if err := db.Ping(); err != nil {
+		return err
+	}
+	return makeSQLDumpToFile(db, dst, srcPath)
+}
+
+func makeSQLDumpToFile(db *sql.DB, dst, srcLabel string) error {
 	f, err := os.Create(dst)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
 	if _, err := fmt.Fprintf(f, "-- SQL dump of %s\n-- generated at %s\n\n",
-		a.cfg.DBPath, time.Now().Format(time.RFC3339)); err != nil {
+		srcLabel, time.Now().Format(time.RFC3339)); err != nil {
 		return err
 	}
 	if _, err := f.WriteString("PRAGMA foreign_keys=OFF;\nBEGIN TRANSACTION;\n\n"); err != nil {
 		return err
 	}
-	rows, err := a.db.Query(`SELECT type, name, sql FROM sqlite_master
+	rows, err := db.Query(`SELECT type, name, sql FROM sqlite_master
 		WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'
 		ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'view' THEN 1 WHEN 'trigger' THEN 2 WHEN 'index' THEN 3 ELSE 4 END, name`)
 	if err != nil {
@@ -127,7 +140,7 @@ func (a *App) makeSQLDump(dst string) error {
 			return err
 		}
 	}
-	if err := a.dumpAllTables(f); err != nil {
+	if err := dumpAllTables(db, f); err != nil {
 		return err
 	}
 	for _, o := range objs {
@@ -160,8 +173,8 @@ func (a *App) makeSQLDump(dst string) error {
 	return f.Sync()
 }
 
-func (a *App) dumpAllTables(f *os.File) error {
-	rows, err := a.db.Query(`SELECT name FROM sqlite_master
+func dumpAllTables(db *sql.DB, f *os.File) error {
+	rows, err := db.Query(`SELECT name FROM sqlite_master
 		WHERE type='table' AND name NOT LIKE 'sqlite_%'
 		ORDER BY name`)
 	if err != nil {
@@ -182,15 +195,15 @@ func (a *App) dumpAllTables(f *os.File) error {
 	}
 	rows.Close()
 	for _, t := range tables {
-		if err := a.dumpTable(f, t); err != nil {
+		if err := dumpTable(db, f, t); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (a *App) dumpTable(f *os.File, table string) error {
-	colRows, err := a.db.Query(`PRAGMA table_info(` + quoteIdent(table) + `)`)
+func dumpTable(db *sql.DB, f *os.File, table string) error {
+	colRows, err := db.Query(`PRAGMA table_info(` + quoteIdent(table) + `)`)
 	if err != nil {
 		return err
 	}
@@ -219,7 +232,7 @@ func (a *App) dumpTable(f *os.File, table string) error {
 		quotedCols[i] = quoteIdent(c)
 	}
 	colList := strings.Join(quotedCols, ", ")
-	dataRows, err := a.db.Query(`SELECT ` + colList + ` FROM ` + quoteIdent(table))
+	dataRows, err := db.Query(`SELECT ` + colList + ` FROM ` + quoteIdent(table))
 	if err != nil {
 		return err
 	}
