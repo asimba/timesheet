@@ -117,7 +117,7 @@ func buildWorkbookRelsXMLMulti(sheetCount int) string {
 	b.WriteString(`</Relationships>`)
 	return b.String()
 }
-func buildEmployeesXLSX(employees []Employee) ([]byte, error) {
+func buildSingleSheetXLSX(workbookXML, sheetXML string) ([]byte, error) {
 	buf := new(bytes.Buffer)
 	zw := zip.NewWriter(buf)
 	files := []struct {
@@ -126,10 +126,10 @@ func buildEmployeesXLSX(employees []Employee) ([]byte, error) {
 	}{
 		{"[Content_Types].xml", []byte(buildContentTypesXML(1))},
 		{"_rels/.rels", []byte(rootRelsXML)},
-		{"xl/workbook.xml", []byte(buildEmployeesWorkbookXML)},
+		{"xl/workbook.xml", []byte(workbookXML)},
 		{"xl/_rels/workbook.xml.rels", []byte(buildWorkbookRelsXMLMulti(1))},
 		{"xl/styles.xml", []byte(stylesXML)},
-		{"xl/worksheets/sheet1.xml", []byte(buildEmployeesSheetXML(employees))},
+		{"xl/worksheets/sheet1.xml", []byte(sheetXML)},
 	}
 	for _, f := range files {
 		fw, err := zw.Create(f.name)
@@ -144,62 +144,15 @@ func buildEmployeesXLSX(employees []Employee) ([]byte, error) {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+func buildEmployeesXLSX(employees []Employee) ([]byte, error) {
+	return buildSingleSheetXLSX(buildEmployeesWorkbookXML, buildEmployeesSheetXML(employees))
 }
 func buildGroupsXLSX(groups []Group) ([]byte, error) {
-	buf := new(bytes.Buffer)
-	zw := zip.NewWriter(buf)
-	files := []struct {
-		name string
-		body []byte
-	}{
-		{"[Content_Types].xml", []byte(buildContentTypesXML(1))},
-		{"_rels/.rels", []byte(rootRelsXML)},
-		{"xl/workbook.xml", []byte(buildGroupsWorkbookXML)},
-		{"xl/_rels/workbook.xml.rels", []byte(buildWorkbookRelsXMLMulti(1))},
-		{"xl/styles.xml", []byte(stylesXML)},
-		{"xl/worksheets/sheet1.xml", []byte(buildGroupsSheetXML(groups))},
-	}
-	for _, f := range files {
-		fw, err := zw.Create(f.name)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := fw.Write(f.body); err != nil {
-			return nil, err
-		}
-	}
-	if err := zw.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
+	return buildSingleSheetXLSX(buildGroupsWorkbookXML, buildGroupsSheetXML(groups))
 }
 func buildProjectsXLSX(projects []Project) ([]byte, error) {
-	buf := new(bytes.Buffer)
-	zw := zip.NewWriter(buf)
-	files := []struct {
-		name string
-		body []byte
-	}{
-		{"[Content_Types].xml", []byte(buildContentTypesXML(1))},
-		{"_rels/.rels", []byte(rootRelsXML)},
-		{"xl/workbook.xml", []byte(buildProjectsWorkbookXML)},
-		{"xl/_rels/workbook.xml.rels", []byte(buildWorkbookRelsXMLMulti(1))},
-		{"xl/styles.xml", []byte(stylesXML)},
-		{"xl/worksheets/sheet1.xml", []byte(buildProjectsSheetXML(projects))},
-	}
-	for _, f := range files {
-		fw, err := zw.Create(f.name)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := fw.Write(f.body); err != nil {
-			return nil, err
-		}
-	}
-	if err := zw.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
+	return buildSingleSheetXLSX(buildProjectsWorkbookXML, buildProjectsSheetXML(projects))
 }
 func packageXLSX(
 	sheets []sheetData,
