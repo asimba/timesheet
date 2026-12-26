@@ -1,57 +1,15 @@
 package main
 import (
-	"archive/zip"
-	"bytes"
 	"encoding/csv"
 	"errors"
 	"fmt"
 	"log"
-	"math"
 	"net/http"
 	"net/url"
 	"sort"
 	"strconv"
 	"strings"
 )
-func sanitizeFilename(s string) string {
-	cleaned := strings.Map(func(r rune) rune {
-		switch r {
-		case '/', '\\', ':', '*', '?', '"', '<', '>', '|', '\r', '\n', '\t', ';':
-			return '_'
-		}
-		if r < 0x20 || r == 0x7f {
-			return '_'
-		}
-		return r
-	}, s)
-	cleaned = strings.TrimSpace(cleaned)
-	if cleaned == "" {
-		return "file"
-	}
-	if len([]rune(cleaned)) > 200 {
-		cleaned = string([]rune(cleaned)[:200])
-	}
-	return cleaned
-}
-func sanitizeCSVCell(s string) string {
-	if s == "" {
-		return s
-	}
-	s = strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f {
-			return ' '
-		}
-		return r
-	}, s)
-	if s == "" {
-		return s
-	}
-	switch s[0] {
-	case '=', '+', '-', '@', '\t', '\r':
-		return "'" + s
-	}
-	return s
-}
 func setAttachmentHeaders(w http.ResponseWriter, filename string, contentLength int, contentType string) {
 	safe := sanitizeFilename(filename)
 	ascii := make([]byte, 0, len(safe))
@@ -72,9 +30,15 @@ func setAttachmentHeaders(w http.ResponseWriter, filename string, contentLength 
 	w.Header().Set("Content-Length", strconv.Itoa(contentLength))
 	w.Header().Set("Cache-Control", "no-store")
 }
-func (a *App) exportTimesheetsHandler(w http.ResponseWriter, r *http.Request, s Session) {
+func requireGetMethod(w http.ResponseWriter, r *http.Request) bool {
 	if r.Method != http.MethodGet {
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+		return true
+	}
+	return false
+}
+func (a *App) exportTimesheetsHandler(w http.ResponseWriter, r *http.Request, s Session) {
+	if requireGetMethod(w,r) {
 		return
 	}
 	employeeID := s.EmployeeID
@@ -177,8 +141,7 @@ func (a *App) exportTimesheetsHandler(w http.ResponseWriter, r *http.Request, s 
 		targetEmployee(emp.ID, emp.Login)+" scope="+scope+" month="+worksMonth)
 }
 func (a *App) groupStatsExportHandler(w http.ResponseWriter, r *http.Request, s Session) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+	if requireGetMethod(w,r) {
 		return
 	}
 	idStr := strings.TrimSpace(r.URL.Query().Get("group_id"))
@@ -259,8 +222,7 @@ func (a *App) groupStatsExportHandler(w http.ResponseWriter, r *http.Request, s 
 	a.auditOK(r, s.User, "export_group_stats", targetGroup(group.ID, group.Name)+" scope="+scope)
 }
 func (a *App) employeeStatsExportHandler(w http.ResponseWriter, r *http.Request, s Session) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+	if requireGetMethod(w,r) {
 		return
 	}
 	idStr := strings.TrimSpace(r.URL.Query().Get("group_id"))
@@ -341,8 +303,7 @@ func (a *App) employeeStatsExportHandler(w http.ResponseWriter, r *http.Request,
 	a.auditOK(r, s.User, "export_employee_stats", targetGroup(group.ID, group.Name)+" scope="+scope)
 }
 func (a *App) projectStatsExportHandler(w http.ResponseWriter, r *http.Request, s Session) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+	if requireGetMethod(w,r) {
 		return
 	}
 	idStr := strings.TrimSpace(r.URL.Query().Get("project_id"))
@@ -426,143 +387,6 @@ func (a *App) projectStatsExportHandler(w http.ResponseWriter, r *http.Request, 
 	}
 	a.auditOK(r, s.User, "export_project_stats", targetProject(project.ID, project.Name, project.Code)+" scope="+scope)
 }
-func packageXLSX(
-	sheets []sheetData,
-	buildWorkbook func([]sheetData) string,
-	buildSheet func(month string, entries []WorkEntry) string,
-) ([]byte, error) {
-	if len(sheets) == 0 {
-		sheets = []sheetData{{month: "", entries: nil}}
-	}
-	buf := new(bytes.Buffer)
-	zw := zip.NewWriter(buf)
-	files := make([]struct {
-		name string
-		body []byte
-	}, 0, 5+len(sheets))
-	files = append(files,
-		struct{ name string; body []byte }{"[Content_Types].xml", []byte(buildContentTypesXML(len(sheets)))},
-		struct{ name string; body []byte }{"_rels/.rels", []byte(rootRelsXML)},
-		struct{ name string; body []byte }{"xl/workbook.xml", []byte(buildWorkbook(sheets))},
-		struct{ name string; body []byte }{"xl/_rels/workbook.xml.rels", []byte(buildWorkbookRelsXMLMulti(len(sheets)))},
-		struct{ name string; body []byte }{"xl/styles.xml", []byte(stylesXML)},
-	)
-	for i, sh := range sheets {
-		files = append(files, struct{ name string; body []byte }{
-			fmt.Sprintf("xl/worksheets/sheet%d.xml", i+1),
-			[]byte(buildSheet(sh.month, sh.entries)),
-		})
-	}
-	for _, f := range files {
-		fw, err := zw.Create(f.name)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := fw.Write(f.body); err != nil {
-			return nil, err
-		}
-	}
-	if err := zw.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
-}
-func buildTimesheetXLSX(emp *Employee, worksMonth string, entries []WorkEntry, projectKeywords map[int64]string) ([]byte, error) {
-	return buildTimesheetXLSXSheets(emp, []sheetData{
-		{month: worksMonth, entries: entries},
-	}, projectKeywords)
-}
-type sheetData struct {
-	month   string
-	entries []WorkEntry
-}
-func buildTimesheetXLSXAll(emp *Employee, sheets []sheetData, projectKeywords map[int64]string) ([]byte, error) {
-	return buildTimesheetXLSXSheets(emp, sheets, projectKeywords)
-}
-func buildTimesheetXLSXSheets(emp *Employee, sheets []sheetData, projectKeywords map[int64]string) ([]byte, error) {
-	return packageXLSX(sheets,
-		buildWorkbookXMLMulti,
-		func(month string, entries []WorkEntry) string {
-			return buildSheetXML(emp, month, entries, projectKeywords)
-		},
-	)
-}
-func buildGroupStatsXLSX(group *Group, sheets []sheetData) ([]byte, error) {
-	return packageXLSX(sheets,
-		buildWorkbookXMLMulti,
-		func(month string, entries []WorkEntry) string {
-			return buildGroupStatsSheetXML(group, month, entries)
-		},
-	)
-}
-func buildEmployeeStatsXLSX(groupName string, sheets []sheetData) ([]byte, error) {
-	return packageXLSX(sheets,
-		buildWorkbookXMLMulti,
-		func(month string, entries []WorkEntry) string {
-			return buildEmployeeStatsSheetXML(groupName, month, entries)
-		},
-	)
-}
-func buildProjectStatsXLSX(project *Project, sheets []sheetData) ([]byte, error) {
-	return packageXLSX(sheets,
-		buildWorkbookXMLMulti,
-		func(month string, entries []WorkEntry) string {
-			return buildProjectStatsSheetXML(project, month, entries)
-		},
-	)
-}
-func colWidthFromMaxLen(maxLen int) float64 {
-	if maxLen <= 0 {
-		maxLen = 1
-	}
-	w := float64(maxLen)*1.2 + 2
-	return math.Round(w*100) / 100
-}
-func buildContentTypesXML(sheetCount int) string {
-	var b strings.Builder
-	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
-	b.WriteString(`<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">`)
-	b.WriteString(`<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>`)
-	b.WriteString(`<Default Extension="xml" ContentType="application/xml"/>`)
-	b.WriteString(`<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>`)
-	b.WriteString(`<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>`)
-	for i := 1; i <= sheetCount; i++ {
-		fmt.Fprintf(&b, `<Override PartName="/xl/worksheets/sheet%d.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`, i)
-	}
-	b.WriteString(`</Types>`)
-	return b.String()
-}
-func buildWorkbookXMLMulti(sheets []sheetData) string {
-	var b strings.Builder
-	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
-	b.WriteString(`<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" `)
-	b.WriteString(`xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>`)
-	for i, sh := range sheets {
-		name := monthLabel(sh.month)
-		if name == "" {
-			name = fmt.Sprintf("Лист%d", i+1)
-		}
-		r := []rune(name)
-		if len(r) > 31 {
-			name = string(r[:31])
-		}
-		fmt.Fprintf(&b, `<sheet name="%s" sheetId="%d" r:id="rId%d"/>`,
-			xmlEscape(name), i+1, i+1)
-	}
-	b.WriteString(`</sheets></workbook>`)
-	return b.String()
-}
-func buildWorkbookRelsXMLMulti(sheetCount int) string {
-	var b strings.Builder
-	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
-	b.WriteString(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">`)
-	for i := 1; i <= sheetCount; i++ {
-		fmt.Fprintf(&b, `<Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet%d.xml"/>`, i, i)
-	}
-	fmt.Fprintf(&b, `<Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>`, sheetCount+1)
-	b.WriteString(`</Relationships>`)
-	return b.String()
-}
 func buildSheetXML(emp *Employee, worksMonth string, entries []WorkEntry, projectKeywords map[int64]string) string {
 	projectLabel := func(e WorkEntry) string {
 		code := e.ProjectCode
@@ -592,9 +416,7 @@ func buildSheetXML(emp *Employee, worksMonth string, entries []WorkEntry, projec
 		}
 	}
 	var b strings.Builder
-	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
-	b.WriteString(`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`)
-	b.WriteString(`<cols>`)
+	b.WriteString(headerXML)
 	b.WriteString(`<col min="1" max="1" width="8.43" customWidth="0" bestFit="1"/>`)
 	fmt.Fprintf(&b, `<col min="2" max="2" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxB))
 	fmt.Fprintf(&b, `<col min="3" max="3" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxC))
@@ -602,9 +424,7 @@ func buildSheetXML(emp *Employee, worksMonth string, entries []WorkEntry, projec
 	fmt.Fprintf(&b, `<col min="5" max="5" width="%.2f" customWidth="1"/>`,
 		colWidthFromMaxLen(len([]rune("Длительность"))))
 	fmt.Fprintf(&b, `<col min="6" max="6" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxF))
-	b.WriteString(`<col min="7" max="7" width="40" customWidth="1"/>`)
-	b.WriteString(`</cols>`)
-	b.WriteString(`<sheetData>`)
+	b.WriteString(`<col min="7" max="7" width="40" customWidth="1"/></cols><sheetData>`)
 	fmt.Fprintf(&b, `<row r="1">`)
 	fmt.Fprintf(&b, `<c r="A1" t="inlineStr" s="6"><is><t xml:space="preserve">%s</t></is></c>`,
 		xmlEscape("Сотрудник"))
@@ -633,10 +453,6 @@ func buildSheetXML(emp *Employee, worksMonth string, entries []WorkEntry, projec
 		{v: "Вид работ"},
 	}
 	writeRow(&b, 5, headerCells, 3, true)
-	type dateGroup struct {
-		start int
-		end   int
-	}
 	var groups []dateGroup
 	rowNum := 6
 	for idx, e := range entries {
@@ -670,11 +486,11 @@ func buildSheetXML(emp *Employee, worksMonth string, entries []WorkEntry, projec
 		total += e.DurationMinutes
 	}
 	fmt.Fprintf(&b, `<row r="%d">`, totalRow)
-	fmt.Fprintf(&b, `<c r="A%d" t="inlineStr" s="7"><is><t xml:space="preserve">%s</t></is></c>`,
+	fmt.Fprintf(&b, `<c r="A%d" t="inlineStr" s="3"><is><t xml:space="preserve">%s</t></is></c>`,
 		totalRow, xmlEscape("Общая длительность работ (ЧЧ:ММ)"))
-	fmt.Fprintf(&b, `<c r="B%d" s="7"/>`, totalRow)
-	fmt.Fprintf(&b, `<c r="C%d" s="7"/>`, totalRow)
-	fmt.Fprintf(&b, `<c r="D%d" s="7"/>`, totalRow)
+	fmt.Fprintf(&b, `<c r="B%d" s="3"/>`, totalRow)
+	fmt.Fprintf(&b, `<c r="C%d" s="3"/>`, totalRow)
+	fmt.Fprintf(&b, `<c r="D%d" s="3"/>`, totalRow)
 	if len(entries) > 0 {
 		firstDataRow := 6
 		lastDataRow := totalRow - 1
@@ -688,11 +504,11 @@ func buildSheetXML(emp *Employee, worksMonth string, entries []WorkEntry, projec
 	b.WriteString(`</row>`)
 	shiftRow := totalRow + 1
 	fmt.Fprintf(&b, `<row r="%d">`, shiftRow)
-	fmt.Fprintf(&b, `<c r="A%d" t="inlineStr" s="7"><is><t xml:space="preserve">%s</t></is></c>`,
+	fmt.Fprintf(&b, `<c r="A%d" t="inlineStr" s="3"><is><t xml:space="preserve">%s</t></is></c>`,
 		shiftRow, xmlEscape("Общая длительность работ (раб.дн.)"))
-	fmt.Fprintf(&b, `<c r="B%d" s="7"/>`, shiftRow)
-	fmt.Fprintf(&b, `<c r="C%d" s="7"/>`, shiftRow)
-	fmt.Fprintf(&b, `<c r="D%d" s="7"/>`, shiftRow)
+	fmt.Fprintf(&b, `<c r="B%d" s="3"/>`, shiftRow)
+	fmt.Fprintf(&b, `<c r="C%d" s="3"/>`, shiftRow)
+	fmt.Fprintf(&b, `<c r="D%d" s="3"/>`, shiftRow)
 	if len(entries) > 0 {
 		cachedShifts := float64(total) / 480.0
 		fmt.Fprintf(&b, `<c r="E%d" s="12"><f>E%d*1440/480</f><v>%s</v></c>`,
@@ -701,8 +517,7 @@ func buildSheetXML(emp *Employee, worksMonth string, entries []WorkEntry, projec
 	} else {
 		fmt.Fprintf(&b, `<c r="E%d" s="12"><v>0</v></c>`, shiftRow)
 	}
-	b.WriteString(`</row>`)
-	b.WriteString(`</sheetData>`)
+	b.WriteString(`</row></sheetData>`)
 	dateMergesCount := 0
 	for _, g := range groups {
 		if g.end > g.start {
@@ -711,12 +526,7 @@ func buildSheetXML(emp *Employee, worksMonth string, entries []WorkEntry, projec
 	}
 	totalMerges := 6 + 2 + dateMergesCount
 	fmt.Fprintf(&b, `<mergeCells count="%d">`, totalMerges)
-	b.WriteString(`<mergeCell ref="A1:B1"/>`)
-	b.WriteString(`<mergeCell ref="C1:F1"/>`)
-	b.WriteString(`<mergeCell ref="A2:B2"/>`)
-	b.WriteString(`<mergeCell ref="C2:F2"/>`)
-	b.WriteString(`<mergeCell ref="A3:B3"/>`)
-	b.WriteString(`<mergeCell ref="C3:F3"/>`)
+	b.WriteString(`<mergeCell ref="A1:B1"/><mergeCell ref="C1:F1"/><mergeCell ref="A2:B2"/><mergeCell ref="C2:F2"/><mergeCell ref="A3:B3"/><mergeCell ref="C3:F3"/>`)
 	for _, g := range groups {
 		if g.end > g.start {
 			fmt.Fprintf(&b, `<mergeCell ref="B%d:B%d"/>`, g.start, g.end)
@@ -724,22 +534,18 @@ func buildSheetXML(emp *Employee, worksMonth string, entries []WorkEntry, projec
 	}
 	fmt.Fprintf(&b, `<mergeCell ref="A%d:D%d"/>`, totalRow, totalRow)
 	fmt.Fprintf(&b, `<mergeCell ref="A%d:D%d"/>`, shiftRow, shiftRow)
-	b.WriteString(`</mergeCells>`)
-	b.WriteString(`</worksheet>`)
+	b.WriteString(`</mergeCells></worksheet>`)
 	return b.String()
 }
 func buildGroupStatsSheetXML(group *Group, worksMonth string, entries []WorkEntry) string {
 	var b strings.Builder
-	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
-	b.WriteString(`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`)
-	b.WriteString(`<cols>`)
-	b.WriteString(`<col min="1" max="1" width="8" customWidth="1"/>`)
-	b.WriteString(`<col min="2" max="2" width="60" customWidth="1"/>`)
-	b.WriteString(`<col min="3" max="3" width="22" customWidth="1"/>`)
-	b.WriteString(`<col min="4" max="4" width="25" customWidth="1"/>`)
-	b.WriteString(`<col min="5" max="5" width="50" customWidth="1"/>`)
-	b.WriteString(`</cols>`)
-	b.WriteString(`<sheetData>`)
+	b.WriteString(headerXML)
+	b.WriteString(`<col min="1" max="1" width="8" customWidth="1"/>`+
+		`<col min="2" max="2" width="60" customWidth="1"/>`+
+		`<col min="3" max="3" width="22" customWidth="1"/>`+
+		`<col min="4" max="4" width="25" customWidth="1"/>`+
+		`<col min="5" max="5" width="50" customWidth="1"/>`+
+		`</cols><sheetData>`)
 	fmt.Fprintf(&b, `<row r="1" ht="20" customHeight="1">`)
 	fmt.Fprintf(&b, `<c r="A1" t="inlineStr" s="13"><is><t xml:space="preserve">%s</t></is></c>`,
 		xmlEscape("Количество времени затраченного на объекты"))
@@ -755,20 +561,12 @@ func buildGroupStatsSheetXML(group *Group, worksMonth string, entries []WorkEntr
 	b.WriteString(`</row>`)
 	headerCells := []cell{
 		{v: "№", style: 3, hasStyle: true},
-		{v: "Объект/проект\n(Кодовое\nобозначение/шифр)", style: 9, hasStyle: true},
+		{v: "Объект/проект\n(Кодовое обозначение/шифр)", style: 9, hasStyle: true},
 		{v: "Общая длительность\nработ\n(ЧЧ:ММ)", style: 9, hasStyle: true},
 		{v: "Общая длительность работ\n(раб.дн.)", style: 9, hasStyle: true},
 		{v: "Задействованные\nсотрудники", style: 9, hasStyle: true},
 	}
 	writeRow(&b, 5, headerCells, 3, true)
-	type rowData struct {
-		projectName string
-		projectCode string
-		duration    int64
-		employees   []string
-		empSeen     map[string]bool
-		empDuration map[string]int64
-	}
 	agg := make(map[string]*rowData)
 	var keys []string
 	for _, e := range entries {
@@ -859,26 +657,19 @@ func buildGroupStatsSheetXML(group *Group, worksMonth string, entries []WorkEntr
 		fmt.Fprintf(&b, `<c r="D%d" s="12"><v>0</v></c>`, totalRow)
 	}
 	fmt.Fprintf(&b, `<c r="E%d" s="0"/>`, totalRow)
-	b.WriteString(`</row>`)
-	b.WriteString(`</sheetData>`)
-	b.WriteString(`<mergeCells count="2">`)
-	b.WriteString(`<mergeCell ref="A1:E1"/>`)
+	b.WriteString(`</row></sheetData><mergeCells count="2"><mergeCell ref="A1:E1"/>`)
 	fmt.Fprintf(&b, `<mergeCell ref="A%d:B%d"/>`, totalRow, totalRow)
-	b.WriteString(`</mergeCells>`)
-	b.WriteString(`</worksheet>`)
+	b.WriteString(`</mergeCells></worksheet>`)
 	return b.String()
 }
 func buildEmployeeStatsSheetXML(groupName, worksMonth string, entries []WorkEntry) string {
 	var b strings.Builder
-	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
-	b.WriteString(`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`)
-	b.WriteString(`<cols>`)
-	b.WriteString(`<col min="1" max="1" width="8" customWidth="1"/>`)
-	b.WriteString(`<col min="2" max="2" width="40" customWidth="1"/>`)
-	b.WriteString(`<col min="3" max="3" width="22" customWidth="1"/>`)
-	b.WriteString(`<col min="4" max="4" width="25" customWidth="1"/>`)
-	b.WriteString(`</cols>`)
-	b.WriteString(`<sheetData>`)
+	b.WriteString(headerXML)
+	b.WriteString(`<col min="1" max="1" width="8" customWidth="1"/>`+
+		`<col min="2" max="2" width="40" customWidth="1"/>`+
+		`<col min="3" max="3" width="22" customWidth="1"/>`+
+		`<col min="4" max="4" width="25" customWidth="1"/>`+
+		`</cols><sheetData>`)
 	fmt.Fprintf(&b, `<row r="1" ht="20" customHeight="1">`)
 	fmt.Fprintf(&b, `<c r="A1" t="inlineStr" s="13"><is><t xml:space="preserve">%s</t></is></c>`,
 		xmlEscape("Количество времени затраченного сотрудниками"))
@@ -901,10 +692,6 @@ func buildEmployeeStatsSheetXML(groupName, worksMonth string, entries []WorkEntr
 		{v: "Общая длительность работ\n(раб.дн.)", style: 9, hasStyle: true},
 	}
 	writeRow(&b, 5, headerCells, 3, true)
-	type rowData struct {
-		empName  string
-		duration int64
-	}
 	agg := make(map[string]*rowData)
 	var keys []string
 	for _, e := range entries {
@@ -957,29 +744,20 @@ func buildEmployeeStatsSheetXML(groupName, worksMonth string, entries []WorkEntr
 	} else {
 		fmt.Fprintf(&b, `<c r="D%d" s="12"><v>0</v></c>`, totalRow)
 	}
-	b.WriteString(`</row>`)
-	b.WriteString(`</sheetData>`)
-	b.WriteString(`<mergeCells count="4">`)
-	b.WriteString(`<mergeCell ref="A1:D1"/>`)
-	b.WriteString(`<mergeCell ref="B2:C2"/>`)
-	b.WriteString(`<mergeCell ref="B3:C3"/>`)
+	b.WriteString(`</row></sheetData><mergeCells count="4"><mergeCell ref="A1:D1"/><mergeCell ref="B2:C2"/><mergeCell ref="B3:C3"/>`)
 	fmt.Fprintf(&b, `<mergeCell ref="A%d:B%d"/>`, totalRow, totalRow)
-	b.WriteString(`</mergeCells>`)
-	b.WriteString(`</worksheet>`)
+	b.WriteString(`</mergeCells></worksheet>`)
 	return b.String()
 }
 func buildProjectStatsSheetXML(project *Project, worksMonth string, entries []WorkEntry) string {
 	var b strings.Builder
-	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
-	b.WriteString(`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`)
-	b.WriteString(`<cols>`)
-	b.WriteString(`<col min="1" max="1" width="15" customWidth="1"/>`)
-	b.WriteString(`<col min="2" max="2" width="40" customWidth="1"/>`)
-	b.WriteString(`<col min="3" max="3" width="22" customWidth="1"/>`)
-	b.WriteString(`<col min="4" max="4" width="25" customWidth="1"/>`)
-	b.WriteString(`<col min="5" max="5" width="50" customWidth="1"/>`)
-	b.WriteString(`</cols>`)
-	b.WriteString(`<sheetData>`)
+	b.WriteString(headerXML)
+	b.WriteString(`<col min="1" max="1" width="15" customWidth="1"/>`+
+		`<col min="2" max="2" width="40" customWidth="1"/>`+
+		`<col min="3" max="3" width="22" customWidth="1"/>`+
+		`<col min="4" max="4" width="25" customWidth="1"/>`+
+		`<col min="5" max="5" width="50" customWidth="1"/>`+
+		`</cols><sheetData>`)
 	fmt.Fprintf(&b, `<row r="1" ht="20" customHeight="1">`)
 	fmt.Fprintf(&b, `<c r="A1" t="inlineStr" s="13"><is><t xml:space="preserve">%s</t></is></c>`,
 		xmlEscape("Количество времени затраченного отделами на проект"))
@@ -1005,13 +783,6 @@ func buildProjectStatsSheetXML(project *Project, worksMonth string, entries []Wo
 		{v: "Задействованные\nсотрудники", style: 9, hasStyle: true},
 	}
 	writeRow(&b, 5, headerCells, 3, true)
-	type rowData struct {
-		groupName   string
-		duration    int64
-		employees   []string
-		empSeen     map[string]bool
-		empDuration map[string]int64
-	}
 	agg := make(map[string]*rowData)
 	var keys []string
 	for _, e := range entries {
@@ -1089,85 +860,13 @@ func buildProjectStatsSheetXML(project *Project, worksMonth string, entries []Wo
 		fmt.Fprintf(&b, `<c r="D%d" s="12"><v>0</v></c>`, totalRow)
 	}
 	fmt.Fprintf(&b, `<c r="E%d" s="0"/>`, totalRow)
-	b.WriteString(`</row>`)
-	b.WriteString(`</sheetData>`)
-	b.WriteString(`<mergeCells count="4">`)
-	b.WriteString(`<mergeCell ref="A1:E1"/>`)
-	b.WriteString(`<mergeCell ref="B2:E2"/>`)
-	b.WriteString(`<mergeCell ref="B3:E3"/>`)
+	b.WriteString(`</row></sheetData><mergeCells count="4"><mergeCell ref="A1:E1"/><mergeCell ref="B2:E2"/><mergeCell ref="B3:E3"/>`)
 	fmt.Fprintf(&b, `<mergeCell ref="A%d:B%d"/>`, totalRow, totalRow)
-	b.WriteString(`</mergeCells>`)
-	b.WriteString(`</worksheet>`)
+	b.WriteString(`</mergeCells></worksheet>`)
 	return b.String()
 }
-type cell struct {
-	v        string
-	style    int
-	hasStyle bool
-	numeric  *float64
-}
-func writeRow(b *strings.Builder, rowNum int, cells []cell, style int, writeEmpty bool) {
-	fmt.Fprintf(b, `<row r="%d">`, rowNum)
-	for i, c := range cells {
-		col := columnLetter(i + 1)
-		ref := fmt.Sprintf("%s%d", col, rowNum)
-		st := style
-		if c.hasStyle {
-			st = c.style
-		}
-		if c.numeric != nil {
-			fmt.Fprintf(b, `<c r="%s" s="%d"><v>%s</v></c>`,
-				ref, st, strconv.FormatFloat(*c.numeric, 'f', -1, 64))
-			continue
-		}
-		if c.v == "" {
-			if !writeEmpty {
-				continue
-			}
-			fmt.Fprintf(b, `<c r="%s" s="%d"/>`, ref, st)
-			continue
-		}
-		fmt.Fprintf(b, `<c r="%s" t="inlineStr" s="%d"><is><t xml:space="preserve">%s</t></is></c>`,
-			ref, st, xmlEscape(c.v))
-	}
-	b.WriteString(`</row>`)
-}
-func columnLetter(n int) string {
-	var out []byte
-	for n > 0 {
-		n--
-		out = append([]byte{byte('A' + n%26)}, out...)
-		n /= 26
-	}
-	return string(out)
-}
-func xmlEscape(s string) string {
-	s = strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f {
-			switch r {
-			case '\t', '\n', '\r':
-				return r
-			}
-			return -1
-		}
-		return r
-	}, s)
-	r := strings.NewReplacer(
-		"&", "&amp;",
-		"<", "&lt;",
-		">", "&gt;",
-		`"`, "&quot;",
-		"'", "&apos;",
-	)
-	return r.Replace(s)
-}
-const rootRelsXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
-</Relationships>`
 func (a *App) individualEmployeeStatsExportHandler(w http.ResponseWriter, r *http.Request, s Session) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+	if requireGetMethod(w,r) {
 		return
 	}
 	idStr := strings.TrimSpace(r.URL.Query().Get("employee_id"))
@@ -1248,25 +947,14 @@ func (a *App) individualEmployeeStatsExportHandler(w http.ResponseWriter, r *htt
 	}
 	a.auditOK(r, s.User, "export_individual_employee_stats", targetEmployee(emp.ID, emp.Login)+" scope="+scope)
 }
-func buildIndividualEmployeeStatsXLSX(groupName, empName string, sheets []sheetData) ([]byte, error) {
-	return packageXLSX(sheets,
-		buildWorkbookXMLMulti,
-		func(month string, entries []WorkEntry) string {
-			return buildIndividualEmployeeStatsSheetXML(groupName, empName, month, entries)
-		},
-	)
-}
 func buildIndividualEmployeeStatsSheetXML(groupName, empName, worksMonth string, entries []WorkEntry) string {
 	var b strings.Builder
-	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
-	b.WriteString(`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`)
-	b.WriteString(`<cols>`)
-	b.WriteString(`<col min="1" max="1" width="15" customWidth="1"/>`)
-	b.WriteString(`<col min="2" max="2" width="60" customWidth="1"/>`)
-	b.WriteString(`<col min="3" max="3" width="22" customWidth="1"/>`)
-	b.WriteString(`<col min="4" max="4" width="25" customWidth="1"/>`)
-	b.WriteString(`</cols>`)
-	b.WriteString(`<sheetData>`)
+	b.WriteString(headerXML)
+	b.WriteString(`<col min="1" max="1" width="15" customWidth="1"/>`+
+`<col min="2" max="2" width="60" customWidth="1"/>`+
+`<col min="3" max="3" width="22" customWidth="1"/>`+
+`<col min="4" max="4" width="25" customWidth="1"/>`+
+`</cols><sheetData>`)
 	fmt.Fprintf(&b, `<row r="1">`)
 	fmt.Fprintf(&b, `<c r="A1" t="inlineStr" s="6"><is><t xml:space="preserve">%s</t></is></c>`, xmlEscape("Сотрудник:"))
 	fmt.Fprintf(&b, `<c r="B1" t="inlineStr" s="0"><is><t xml:space="preserve">%s</t></is></c>`, xmlEscape(empName))
@@ -1285,16 +973,11 @@ func buildIndividualEmployeeStatsSheetXML(groupName, empName, worksMonth string,
 	b.WriteString(`</row>`)
 	headerCells := []cell{
 		{v: "№", style: 3, hasStyle: true},
-		{v: "Объект/проект\n(Кодовое\nобозначение/шифр)", style: 9, hasStyle: true},
+		{v: "Объект/проект\n(Кодовое обозначение/шифр)", style: 9, hasStyle: true},
 		{v: "Общая длительность\nработ\n(ЧЧ:ММ)", style: 9, hasStyle: true},
 		{v: "Общая длительность работ\n(раб.дн.)", style: 9, hasStyle: true},
 	}
 	writeRow(&b, 5, headerCells, 3, true)
-	type rowData struct {
-		projectName string
-		projectCode string
-		duration    int64
-	}
 	agg := make(map[string]*rowData)
 	var keys []string
 	for _, e := range entries {
@@ -1355,20 +1038,13 @@ func buildIndividualEmployeeStatsSheetXML(groupName, empName, worksMonth string,
 	} else {
 		fmt.Fprintf(&b, `<c r="D%d" s="12"><v>0</v></c>`, totalRow)
 	}
-	b.WriteString(`</row>`)
-	b.WriteString(`</sheetData>`)
-	b.WriteString(`<mergeCells count="4">`)
-	b.WriteString(`<mergeCell ref="B1:C1"/>`)
-	b.WriteString(`<mergeCell ref="B2:C2"/>`)
-	b.WriteString(`<mergeCell ref="B3:C3"/>`)
+	b.WriteString(`</row></sheetData><mergeCells count="4"><mergeCell ref="B1:C1"/><mergeCell ref="B2:C2"/><mergeCell ref="B3:C3"/>`)
 	fmt.Fprintf(&b, `<mergeCell ref="A%d:B%d"/>`, totalRow, totalRow)
-	b.WriteString(`</mergeCells>`)
-	b.WriteString(`</worksheet>`)
+	b.WriteString(`</mergeCells></worksheet>`)
 	return b.String()
 }
 func (a *App) exportEmployeesCSVHandler(w http.ResponseWriter, r *http.Request, s Session) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+	if requireGetMethod(w,r) {
 		return
 	}
 	employees, err := listEmployees(a.db, "last_name", "asc", 0, "")
@@ -1407,8 +1083,7 @@ func (a *App) exportEmployeesCSVHandler(w http.ResponseWriter, r *http.Request, 
 	a.auditOK(r, s.User, "export_employees_csv", "employees(count="+strconv.Itoa(len(employees))+")")
 }
 func (a *App) exportEmployeesXLSXHandler(w http.ResponseWriter, r *http.Request, s Session) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+	if requireGetMethod(w,r) {
 		return
 	}
 	employees, err := listEmployees(a.db, "last_name", "asc", 0, "")
@@ -1429,42 +1104,6 @@ func (a *App) exportEmployeesXLSXHandler(w http.ResponseWriter, r *http.Request,
 		log.Printf("экспорт сотрудников (xlsx): ошибка записи ответа: %v", err)
 	}
 	a.auditOK(r, s.User, "export_employees_xlsx", "employees(count="+strconv.Itoa(len(employees))+")")
-}
-func buildEmployeesXLSX(employees []Employee) ([]byte, error) {
-	buf := new(bytes.Buffer)
-	zw := zip.NewWriter(buf)
-	files := []struct {
-		name string
-		body []byte
-	}{
-		{"[Content_Types].xml", []byte(buildContentTypesXML(1))},
-		{"_rels/.rels", []byte(rootRelsXML)},
-		{"xl/workbook.xml", []byte(buildEmployeesWorkbookXML())},
-		{"xl/_rels/workbook.xml.rels", []byte(buildWorkbookRelsXMLMulti(1))},
-		{"xl/styles.xml", []byte(stylesXML)},
-		{"xl/worksheets/sheet1.xml", []byte(buildEmployeesSheetXML(employees))},
-	}
-	for _, f := range files {
-		fw, err := zw.Create(f.name)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := fw.Write(f.body); err != nil {
-			return nil, err
-		}
-	}
-	if err := zw.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
-}
-func buildEmployeesWorkbookXML() string {
-	return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-  <sheets>
-    <sheet name="Сотрудники" sheetId="1" r:id="rId1"/>
-  </sheets>
-</workbook>`
 }
 func buildEmployeesSheetXML(employees []Employee) string {
 	maxLast := len([]rune("Фамилия"))
@@ -1505,17 +1144,14 @@ func buildEmployeesSheetXML(employees []Employee) string {
 		maxID = 20
 	}
 	var b strings.Builder
-	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
-	b.WriteString(`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`)
-	b.WriteString(`<cols>`)
+	b.WriteString(headerXML)
 	b.WriteString(`<col min="1" max="1" width="8" customWidth="1"/>`)
 	fmt.Fprintf(&b, `<col min="2" max="2" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxID))
 	fmt.Fprintf(&b, `<col min="3" max="3" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxLast))
 	fmt.Fprintf(&b, `<col min="4" max="4" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxFirst))
 	fmt.Fprintf(&b, `<col min="5" max="5" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxMiddle))
 	fmt.Fprintf(&b, `<col min="6" max="6" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxGroup))
-	b.WriteString(`</cols>`)
-	b.WriteString(`<sheetData>`)
+	b.WriteString(`</cols><sheetData>`)
 	headerCells := []cell{
 		{v: "№", style: 3, hasStyle: true},
 		{v: "ID", style: 9, hasStyle: true},
@@ -1539,13 +1175,11 @@ func buildEmployeesSheetXML(employees []Employee) string {
 		writeRow(&b, rowNum, cells, 8, true)
 		rowNum++
 	}
-	b.WriteString(`</sheetData>`)
-	b.WriteString(`</worksheet>`)
+	b.WriteString(`</sheetData></worksheet>`)
 	return b.String()
 }
 func (a *App) exportGroupsCSVHandler(w http.ResponseWriter, r *http.Request, s Session) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+	if requireGetMethod(w,r) {
 		return
 	}
 	groups, err := listGroups(a.db, "asc")
@@ -1582,8 +1216,7 @@ func (a *App) exportGroupsCSVHandler(w http.ResponseWriter, r *http.Request, s S
 	a.auditOK(r, s.User, "export_groups_csv", "groups(count="+strconv.Itoa(len(groups))+")")
 }
 func (a *App) exportGroupsXLSXHandler(w http.ResponseWriter, r *http.Request, s Session) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+	if requireGetMethod(w,r) {
 		return
 	}
 	groups, err := listGroups(a.db, "asc")
@@ -1605,42 +1238,6 @@ func (a *App) exportGroupsXLSXHandler(w http.ResponseWriter, r *http.Request, s 
 	}
 	a.auditOK(r, s.User, "export_groups_xlsx", "groups(count="+strconv.Itoa(len(groups))+")")
 }
-func buildGroupsXLSX(groups []Group) ([]byte, error) {
-	buf := new(bytes.Buffer)
-	zw := zip.NewWriter(buf)
-	files := []struct {
-		name string
-		body []byte
-	}{
-		{"[Content_Types].xml", []byte(buildContentTypesXML(1))},
-		{"_rels/.rels", []byte(rootRelsXML)},
-		{"xl/workbook.xml", []byte(buildGroupsWorkbookXML())},
-		{"xl/_rels/workbook.xml.rels", []byte(buildWorkbookRelsXMLMulti(1))},
-		{"xl/styles.xml", []byte(stylesXML)},
-		{"xl/worksheets/sheet1.xml", []byte(buildGroupsSheetXML(groups))},
-	}
-	for _, f := range files {
-		fw, err := zw.Create(f.name)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := fw.Write(f.body); err != nil {
-			return nil, err
-		}
-	}
-	if err := zw.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
-}
-func buildGroupsWorkbookXML() string {
-	return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-  <sheets>
-    <sheet name="Группы и отделы" sheetId="1" r:id="rId1"/>
-  </sheets>
-</workbook>`
-}
 func buildGroupsSheetXML(groups []Group) string {
 	maxName := len([]rune("Наименование"))
 	maxCount := len([]rune("Количество сотрудников"))
@@ -1660,15 +1257,12 @@ func buildGroupsSheetXML(groups []Group) string {
 		maxID = 20
 	}
 	var b strings.Builder
-	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
-	b.WriteString(`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`)
-	b.WriteString(`<cols>`)
+	b.WriteString(headerXML)
 	b.WriteString(`<col min="1" max="1" width="8" customWidth="1"/>`)
 	fmt.Fprintf(&b, `<col min="2" max="2" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxID))
 	fmt.Fprintf(&b, `<col min="3" max="3" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxName))
 	fmt.Fprintf(&b, `<col min="4" max="4" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxCount))
-	b.WriteString(`</cols>`)
-	b.WriteString(`<sheetData>`)
+	b.WriteString(`</cols><sheetData>`)
 	headerCells := []cell{
 		{v: "№", style: 3, hasStyle: true},
 		{v: "ID", style: 9, hasStyle: true},
@@ -1689,13 +1283,11 @@ func buildGroupsSheetXML(groups []Group) string {
 		writeRow(&b, rowNum, cells, 8, true)
 		rowNum++
 	}
-	b.WriteString(`</sheetData>`)
-	b.WriteString(`</worksheet>`)
+	b.WriteString(`</sheetData></worksheet>`)
 	return b.String()
 }
 func (a *App) exportProjectsCSVHandler(w http.ResponseWriter, r *http.Request, s Session) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+	if requireGetMethod(w,r) {
 		return
 	}
 	projects, err := listProjects(a.db, "name", "asc", "")
@@ -1733,8 +1325,7 @@ func (a *App) exportProjectsCSVHandler(w http.ResponseWriter, r *http.Request, s
 	a.auditOK(r, s.User, "export_projects_csv", "projects(count="+strconv.Itoa(len(projects))+")")
 }
 func (a *App) exportProjectsXLSXHandler(w http.ResponseWriter, r *http.Request, s Session) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+	if requireGetMethod(w,r) {
 		return
 	}
 	projects, err := listProjects(a.db, "name", "asc", "")
@@ -1755,42 +1346,6 @@ func (a *App) exportProjectsXLSXHandler(w http.ResponseWriter, r *http.Request, 
 		log.Printf("экспорт проектов (xlsx): ошибка записи ответа: %v", err)
 	}
 	a.auditOK(r, s.User, "export_projects_xlsx", "projects(count="+strconv.Itoa(len(projects))+")")
-}
-func buildProjectsXLSX(projects []Project) ([]byte, error) {
-	buf := new(bytes.Buffer)
-	zw := zip.NewWriter(buf)
-	files := []struct {
-		name string
-		body []byte
-	}{
-		{"[Content_Types].xml", []byte(buildContentTypesXML(1))},
-		{"_rels/.rels", []byte(rootRelsXML)},
-		{"xl/workbook.xml", []byte(buildProjectsWorkbookXML())},
-		{"xl/_rels/workbook.xml.rels", []byte(buildWorkbookRelsXMLMulti(1))},
-		{"xl/styles.xml", []byte(stylesXML)},
-		{"xl/worksheets/sheet1.xml", []byte(buildProjectsSheetXML(projects))},
-	}
-	for _, f := range files {
-		fw, err := zw.Create(f.name)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := fw.Write(f.body); err != nil {
-			return nil, err
-		}
-	}
-	if err := zw.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
-}
-func buildProjectsWorkbookXML() string {
-	return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-  <sheets>
-    <sheet name="Объекты и проекты" sheetId="1" r:id="rId1"/>
-  </sheets>
-</workbook>`
 }
 func buildProjectsSheetXML(projects []Project) string {
 	maxName := len([]rune("Наименование"))
@@ -1824,16 +1379,13 @@ func buildProjectsSheetXML(projects []Project) string {
 		maxID = 20
 	}
 	var b strings.Builder
-	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
-	b.WriteString(`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`)
-	b.WriteString(`<cols>`)
+	b.WriteString(headerXML)
 	b.WriteString(`<col min="1" max="1" width="8" customWidth="1"/>`)
 	fmt.Fprintf(&b, `<col min="2" max="2" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxID))
 	fmt.Fprintf(&b, `<col min="3" max="3" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxName))
 	fmt.Fprintf(&b, `<col min="4" max="4" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxCode))
 	fmt.Fprintf(&b, `<col min="5" max="5" width="%.2f" customWidth="1"/>`, colWidthFromMaxLen(maxKeyword))
-	b.WriteString(`</cols>`)
-	b.WriteString(`<sheetData>`)
+	b.WriteString(`</cols><sheetData>`)
 	headerCells := []cell{
 		{v: "№", style: 3, hasStyle: true},
 		{v: "ID", style: 9, hasStyle: true},
@@ -1855,54 +1407,6 @@ func buildProjectsSheetXML(projects []Project) string {
 		writeRow(&b, rowNum, cells, 8, true)
 		rowNum++
 	}
-	b.WriteString(`</sheetData>`)
-	b.WriteString(`</worksheet>`)
+	b.WriteString(`</sheetData></worksheet>`)
 	return b.String()
 }
-const stylesXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <numFmts count="2">
-    <numFmt numFmtId="165" formatCode="[hh]:mm"/>
-    <numFmt numFmtId="166" formatCode="0.00"/>
-  </numFmts>
-  <fonts count="2">
-    <font><sz val="11"/><name val="Calibri"/></font>
-    <font><b/><sz val="11"/><name val="Calibri"/></font>
-  </fonts>
-  <fills count="1">
-    <fill><patternFill patternType="none"/></fill>
-  </fills>
-  <borders count="2">
-    <border><left/><right/><top/><bottom/><diagonal/></border>
-    <border>
-      <left style="thin"><color rgb="FF000000"/></left>
-      <right style="thin"><color rgb="FF000000"/></right>
-      <top style="thin"><color rgb="FF000000"/></top>
-      <bottom style="thin"><color rgb="FF000000"/></bottom>
-      <diagonal/>
-    </border>
-  </borders>
-  <cellStyleXfs count="2">
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" applyBorder="1"/>
-  </cellStyleXfs>
-  <cellXfs count="17">
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="center"/></xf>
-    <xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
-    <xf numFmtId="0" fontId="1" fillId="0" borderId="1" xfId="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
-    <xf numFmtId="0" fontId="1" fillId="0" borderId="1" xfId="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
-    <xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="1" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
-    <xf numFmtId="166" fontId="0" fillId="0" borderId="1" xfId="1" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
-    <xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="right" vertical="center" wrapText="1"/></xf>
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
-  </cellXfs>
-</styleSheet>`
