@@ -579,7 +579,10 @@ func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request, s Ses
 		}
 		month := monthFromWorkDate(workDate)
 		if month == "" {
-			month = existing.WorkDate[:7]
+			month = monthFromWorkDate(existing.WorkDate)
+			if month == "" {
+				log.Printf("editWorkEntryHandler: некорректный WorkDate %q у записи id=%d", existing.WorkDate, existing.ID)
+			}
 		}
 		a.fillTimesheetsMonthData(&data, s.User, normalizeWorksMonth(month))
 		return data
