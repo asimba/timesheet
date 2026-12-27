@@ -7,8 +7,6 @@ import (
 	"time"
 )
 
-const xlsxContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-
 type gzipResponseWriter struct {
 	http.ResponseWriter
 	gz          *gzip.Writer

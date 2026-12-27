@@ -1,5 +1,6 @@
 package main
 import (
+	"database/sql"
 	"encoding/csv"
 	"errors"
 	"fmt"
@@ -30,12 +31,73 @@ func setAttachmentHeaders(w http.ResponseWriter, filename string, contentLength 
 	w.Header().Set("Content-Length", strconv.Itoa(contentLength))
 	w.Header().Set("Cache-Control", "no-store")
 }
+func writeXLSXResponse(w http.ResponseWriter, filename string, data []byte) {
+	setAttachmentHeaders(w, filename, len(data), xlsxContentType)
+	if _, err := w.Write(data); err != nil {
+		log.Printf("экспорт: ошибка записи ответа: %v", err)
+	}
+}
+func parsePositiveIDParam(r *http.Request, name string) (int64, error) {
+	idStr := strings.TrimSpace(r.URL.Query().Get(name))
+	id, err := strconv.ParseInt(idStr, 10, 64)
+	if err != nil || id <= 0 {
+		return 0, fmt.Errorf("invalid %s", name)
+	}
+	return id, nil
+}
 func requireGetMethod(w http.ResponseWriter, r *http.Request) bool {
 	if r.Method != http.MethodGet {
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return true
 	}
 	return false
+}
+func resolveExportSheets(
+	a *App,
+	id int64,
+	scope, worksMonth string,
+	listMonths func(*sql.DB, int64) ([]string, error),
+	listAll func(*sql.DB, int64) ([]WorkEntry, error),
+	listByMonth func(*sql.DB, int64, string) ([]WorkEntry, error),
+	logPrefix string,
+) ([]sheetData, error) {
+	months, err := listMonths(a.db, id)
+	if err != nil {
+		return nil, fmt.Errorf("%s: ошибка чтения списка месяцев: %w", logPrefix, err)
+	}
+	if len(months) == 0 {
+		months = []string{worksMonth}
+	}
+	var targetMonths []string
+	if scope == "all" {
+		targetMonths = months
+	} else {
+		targetMonths = []string{worksMonth}
+	}
+	sheets := make([]sheetData, 0, len(targetMonths))
+	if scope == "all" {
+		allEntries, err := listAll(a.db, id)
+		if err != nil {
+			return nil, fmt.Errorf("%s: ошибка чтения записей: %w", logPrefix, err)
+		}
+		byMonth := make(map[string][]WorkEntry)
+		for _, e := range allEntries {
+			if len(e.WorkDate) >= 7 {
+				m := e.WorkDate[:7]
+				byMonth[m] = append(byMonth[m], e)
+			}
+		}
+		for _, m := range targetMonths {
+			sheets = append(sheets, sheetData{month: m, entries: byMonth[m]})
+		}
+	} else {
+		entries, err := listByMonth(a.db, id, worksMonth)
+		if err != nil {
+			return nil, fmt.Errorf("%s: ошибка чтения записей за %s: %w", logPrefix, worksMonth, err)
+		}
+		sheets = append(sheets, sheetData{month: worksMonth, entries: entries})
+	}
+	return sheets, nil
 }
 func (a *App) exportTimesheetsHandler(w http.ResponseWriter, r *http.Request, s Session) {
 	if requireGetMethod(w,r) {
@@ -80,38 +142,20 @@ func (a *App) exportTimesheetsHandler(w http.ResponseWriter, r *http.Request, s 
 	if scope != "all" {
 		scope = "month"
 	}
+	sheets, err := resolveExportSheets(a, employeeID, scope, worksMonth,
+		listEmployeeWorkMonths, listWorkEntriesByEmployee, listWorkEntriesByMonth,
+		"экспорт")
+	if err != nil {
+		log.Printf("%v", err)
+		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+		return
+	}
 	var (
 		xlsxBytes []byte
 		filename  string
 	)
 	if scope == "all" {
-		months, err := listWorkEntryMonths(a.db, employeeID)
-		if err != nil {
-			log.Printf("экспорт: ошибка чтения списка месяцев: %v", err)
-			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
-			return
-		}
-		if len(months) == 0 {
-			months = []string{worksMonth}
-		}
-		allEntries, err := listWorkEntriesByEmployee(a.db, employeeID)
-		if err != nil {
-			log.Printf("экспорт: ошибка чтения записей: %v", err)
-			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
-			return
-		}
-		byMonth := make(map[string][]WorkEntry)
-		for _, e := range allEntries {
-			if len(e.WorkDate) >= 7 {
-				m := e.WorkDate[:7]
-				byMonth[m] = append(byMonth[m], e)
-			}
-		}
-		all := make([]sheetData, 0, len(months))
-		for _, m := range months {
-			all = append(all, sheetData{month: m, entries: byMonth[m]})
-		}
-		xlsxBytes, err = buildTimesheetXLSXAll(emp, all, projectKeywords)
+		xlsxBytes, err = buildTimesheetXLSXAll(emp, sheets, projectKeywords)
 		if err != nil {
 			log.Printf("экспорт: ошибка сборки xlsx (все месяцы): %v", err)
 			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
@@ -119,12 +163,7 @@ func (a *App) exportTimesheetsHandler(w http.ResponseWriter, r *http.Request, s 
 		}
 		filename = "timesheet_" + emp.Login + "_all.xlsx"
 	} else {
-		entries, err := listWorkEntriesByMonth(a.db, employeeID, worksMonth)
-		if err != nil {
-			log.Printf("экспорт: ошибка чтения записей табеля: %v", err)
-			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
-			return
-		}
+		entries := sheets[0].entries
 		xlsxBytes, err = buildTimesheetXLSX(emp, worksMonth, entries, projectKeywords)
 		if err != nil {
 			log.Printf("экспорт: ошибка сборки xlsx: %v", err)
@@ -133,10 +172,7 @@ func (a *App) exportTimesheetsHandler(w http.ResponseWriter, r *http.Request, s 
 		}
 		filename = "timesheet_" + emp.Login + "_" + worksMonth + ".xlsx"
 	}
-	setAttachmentHeaders(w, filename, len(xlsxBytes), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-	if _, err := w.Write(xlsxBytes); err != nil {
-		log.Printf("экспорт: ошибка записи ответа: %v", err)
-	}
+	writeXLSXResponse(w, filename, xlsxBytes)
 	a.auditOK(r, s.User, "export_timesheets",
 		targetEmployee(emp.ID, emp.Login)+" scope="+scope+" month="+worksMonth)
 }
@@ -144,9 +180,8 @@ func (a *App) groupStatsExportHandler(w http.ResponseWriter, r *http.Request, s 
 	if requireGetMethod(w,r) {
 		return
 	}
-	idStr := strings.TrimSpace(r.URL.Query().Get("group_id"))
-	id, err := strconv.ParseInt(idStr, 10, 64)
-	if err != nil || id <= 0 {
+	id, err := parsePositiveIDParam(r, "group_id")
+	if err != nil {
 		http.Error(w, "Invalid group_id", http.StatusBadRequest)
 		return
 	}
@@ -162,47 +197,13 @@ func (a *App) groupStatsExportHandler(w http.ResponseWriter, r *http.Request, s 
 	}
 	scope := strings.TrimSpace(r.URL.Query().Get("scope"))
 	worksMonth := normalizeWorksMonth(r.URL.Query().Get("works_month"))
-	months, err := listGroupWorkMonths(a.db, id)
+	sheets, err := resolveExportSheets(a, id, scope, worksMonth,
+		listGroupWorkMonths, listWorkEntriesByGroup, listWorkEntriesByGroupAndMonth,
+		"экспорт статистики отдела")
 	if err != nil {
-		log.Printf("экспорт статистики отдела: ошибка чтения списка месяцев: %v", err)
+		log.Printf("%v", err)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return
-	}
-	if len(months) == 0 {
-		months = []string{worksMonth}
-	}
-	var targetMonths []string
-	if scope == "all" {
-		targetMonths = months
-	} else {
-		targetMonths = []string{worksMonth}
-	}
-	sheets := make([]sheetData, 0, len(targetMonths))
-	if scope == "all" {
-		allEntries, err := listWorkEntriesByGroup(a.db, id)
-		if err != nil {
-			log.Printf("экспорт статистики отдела: ошибка чтения записей: %v", err)
-			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
-			return
-		}
-		byMonth := make(map[string][]WorkEntry)
-		for _, e := range allEntries {
-			if len(e.WorkDate) >= 7 {
-				m := e.WorkDate[:7]
-				byMonth[m] = append(byMonth[m], e)
-			}
-		}
-		for _, m := range targetMonths {
-			sheets = append(sheets, sheetData{month: m, entries: byMonth[m]})
-		}
-	} else {
-		entries, err := listWorkEntriesByGroupAndMonth(a.db, id, worksMonth)
-		if err != nil {
-			log.Printf("экспорт статистики отдела: ошибка чтения записей за %s: %v", worksMonth, err)
-			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
-			return
-		}
-		sheets = append(sheets, sheetData{month: worksMonth, entries: entries})
 	}
 	xlsxBytes, err := buildGroupStatsXLSX(group, sheets)
 	if err != nil {
@@ -215,19 +216,15 @@ func (a *App) groupStatsExportHandler(w http.ResponseWriter, r *http.Request, s 
 		suffix = worksMonth
 	}
 	filename := "group_stats_" + group.Name + "_" + suffix + ".xlsx"
-	setAttachmentHeaders(w, filename, len(xlsxBytes), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-	if _, err := w.Write(xlsxBytes); err != nil {
-		log.Printf("экспорт статистики отдела: ошибка записи ответа: %v", err)
-	}
+	writeXLSXResponse(w, filename, xlsxBytes)
 	a.auditOK(r, s.User, "export_group_stats", targetGroup(group.ID, group.Name)+" scope="+scope)
 }
 func (a *App) employeeStatsExportHandler(w http.ResponseWriter, r *http.Request, s Session) {
 	if requireGetMethod(w,r) {
 		return
 	}
-	idStr := strings.TrimSpace(r.URL.Query().Get("group_id"))
-	id, err := strconv.ParseInt(idStr, 10, 64)
-	if err != nil || id <= 0 {
+	id, err := parsePositiveIDParam(r, "group_id")
+	if err != nil {
 		http.Error(w, "Invalid group_id", http.StatusBadRequest)
 		return
 	}
@@ -243,47 +240,13 @@ func (a *App) employeeStatsExportHandler(w http.ResponseWriter, r *http.Request,
 	}
 	scope := strings.TrimSpace(r.URL.Query().Get("scope"))
 	worksMonth := normalizeWorksMonth(r.URL.Query().Get("works_month"))
-	months, err := listGroupWorkMonths(a.db, id)
+	sheets, err := resolveExportSheets(a, id, scope, worksMonth,
+		listGroupWorkMonths, listWorkEntriesByGroup, listWorkEntriesByGroupAndMonth,
+		"экспорт статистики сотрудников")
 	if err != nil {
-		log.Printf("экспорт статистики сотрудников: ошибка чтения списка месяцев: %v", err)
+		log.Printf("%v", err)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return
-	}
-	if len(months) == 0 {
-		months = []string{worksMonth}
-	}
-	var targetMonths []string
-	if scope == "all" {
-		targetMonths = months
-	} else {
-		targetMonths = []string{worksMonth}
-	}
-	sheets := make([]sheetData, 0, len(targetMonths))
-	if scope == "all" {
-		allEntries, err := listWorkEntriesByGroup(a.db, id)
-		if err != nil {
-			log.Printf("экспорт статистики сотрудников: ошибка чтения записей: %v", err)
-			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
-			return
-		}
-		byMonth := make(map[string][]WorkEntry)
-		for _, e := range allEntries {
-			if len(e.WorkDate) >= 7 {
-				m := e.WorkDate[:7]
-				byMonth[m] = append(byMonth[m], e)
-			}
-		}
-		for _, m := range targetMonths {
-			sheets = append(sheets, sheetData{month: m, entries: byMonth[m]})
-		}
-	} else {
-		entries, err := listWorkEntriesByGroupAndMonth(a.db, id, worksMonth)
-		if err != nil {
-			log.Printf("экспорт статистики сотрудников: ошибка чтения записей за %s: %v", worksMonth, err)
-			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
-			return
-		}
-		sheets = append(sheets, sheetData{month: worksMonth, entries: entries})
 	}
 	xlsxBytes, err := buildEmployeeStatsXLSX(group.Name, sheets)
 	if err != nil {
@@ -296,19 +259,15 @@ func (a *App) employeeStatsExportHandler(w http.ResponseWriter, r *http.Request,
 		suffix = worksMonth
 	}
 	filename := "employees_stats_" + group.Name + "_" + suffix + ".xlsx"
-	setAttachmentHeaders(w, filename, len(xlsxBytes), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-	if _, err := w.Write(xlsxBytes); err != nil {
-		log.Printf("экспорт статистики сотрудников: ошибка записи ответа: %v", err)
-	}
+	writeXLSXResponse(w, filename, xlsxBytes)
 	a.auditOK(r, s.User, "export_employee_stats", targetGroup(group.ID, group.Name)+" scope="+scope)
 }
 func (a *App) projectStatsExportHandler(w http.ResponseWriter, r *http.Request, s Session) {
 	if requireGetMethod(w,r) {
 		return
 	}
-	idStr := strings.TrimSpace(r.URL.Query().Get("project_id"))
-	id, err := strconv.ParseInt(idStr, 10, 64)
-	if err != nil || id <= 0 {
+	id, err := parsePositiveIDParam(r, "project_id")
+	if err != nil {
 		http.Error(w, "Invalid project_id", http.StatusBadRequest)
 		return
 	}
@@ -324,47 +283,13 @@ func (a *App) projectStatsExportHandler(w http.ResponseWriter, r *http.Request, 
 	}
 	scope := strings.TrimSpace(r.URL.Query().Get("scope"))
 	worksMonth := normalizeWorksMonth(r.URL.Query().Get("works_month"))
-	months, err := listProjectWorkMonths(a.db, id)
+	sheets, err := resolveExportSheets(a, id, scope, worksMonth,
+		listProjectWorkMonths, listWorkEntriesByProject, listWorkEntriesByProjectAndMonth,
+		"экспорт статистики проекта")
 	if err != nil {
-		log.Printf("экспорт статистики проекта: ошибка чтения списка месяцев: %v", err)
+		log.Printf("%v", err)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return
-	}
-	if len(months) == 0 {
-		months = []string{worksMonth}
-	}
-	var targetMonths []string
-	if scope == "all" {
-		targetMonths = months
-	} else {
-		targetMonths = []string{worksMonth}
-	}
-	sheets := make([]sheetData, 0, len(targetMonths))
-	if scope == "all" {
-		allEntries, err := listWorkEntriesByProject(a.db, id)
-		if err != nil {
-			log.Printf("экспорт статистики проекта: ошибка чтения записей: %v", err)
-			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
-			return
-		}
-		byMonth := make(map[string][]WorkEntry)
-		for _, e := range allEntries {
-			if len(e.WorkDate) >= 7 {
-				m := e.WorkDate[:7]
-				byMonth[m] = append(byMonth[m], e)
-			}
-		}
-		for _, m := range targetMonths {
-			sheets = append(sheets, sheetData{month: m, entries: byMonth[m]})
-		}
-	} else {
-		entries, err := listWorkEntriesByProjectAndMonth(a.db, id, worksMonth)
-		if err != nil {
-			log.Printf("экспорт статистики проекта: ошибка чтения записей за %s: %v", worksMonth, err)
-			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
-			return
-		}
-		sheets = append(sheets, sheetData{month: worksMonth, entries: entries})
 	}
 	xlsxBytes, err := buildProjectStatsXLSX(project, sheets)
 	if err != nil {
@@ -381,11 +306,52 @@ func (a *App) projectStatsExportHandler(w http.ResponseWriter, r *http.Request, 
 		code = "project"
 	}
 	filename := "project_stats_" + code + "_" + suffix + ".xlsx"
-	setAttachmentHeaders(w, filename, len(xlsxBytes), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-	if _, err := w.Write(xlsxBytes); err != nil {
-		log.Printf("экспорт статистики проекта: ошибка записи ответа: %v", err)
-	}
+	writeXLSXResponse(w, filename, xlsxBytes)
 	a.auditOK(r, s.User, "export_project_stats", targetProject(project.ID, project.Name, project.Code)+" scope="+scope)
+}
+func (a *App) individualEmployeeStatsExportHandler(w http.ResponseWriter, r *http.Request, s Session) {
+	if requireGetMethod(w,r) {
+		return
+	}
+	id, err := parsePositiveIDParam(r, "employee_id")
+	if err != nil {
+		http.Error(w, "Invalid employee_id", http.StatusBadRequest)
+		return
+	}
+	emp, err := getEmployee(a.db, id)
+	if err != nil {
+		if errors.Is(err, errEmployeeNotFound) {
+			http.Error(w, "Employee not found", http.StatusNotFound)
+			return
+		}
+		log.Printf("экспорт статистики сотрудника: ошибка чтения сотрудника %d: %v", id, err)
+		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+		return
+	}
+	scope := strings.TrimSpace(r.URL.Query().Get("scope"))
+	worksMonth := normalizeWorksMonth(r.URL.Query().Get("works_month"))
+	sheets, err := resolveExportSheets(a, id, scope, worksMonth,
+		listEmployeeWorkMonths, listWorkEntriesByEmployee, listWorkEntriesByEmployeeAndMonth,
+		"экспорт статистики сотрудника")
+	if err != nil {
+		log.Printf("%v", err)
+		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+		return
+	}
+	fullName := formatFullName(emp.LastName, emp.FirstName, emp.MiddleName)
+	xlsxBytes, err := buildIndividualEmployeeStatsXLSX(emp.GroupName, fullName, sheets)
+	if err != nil {
+		log.Printf("экспорт статистики сотрудника: ошибка сборки xlsx: %v", err)
+		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+		return
+	}
+	suffix := "all"
+	if scope != "all" {
+		suffix = worksMonth
+	}
+	filename := "employee_stats_" + fullName + "_" + suffix + ".xlsx"
+	writeXLSXResponse(w, filename, xlsxBytes)
+	a.auditOK(r, s.User, "export_individual_employee_stats", targetEmployee(emp.ID, emp.Login)+" scope="+scope)
 }
 func buildSheetXML(emp *Employee, worksMonth string, entries []WorkEntry, projectKeywords map[int64]string) string {
 	projectLabel := func(e WorkEntry) string {
@@ -865,96 +831,14 @@ func buildProjectStatsSheetXML(project *Project, worksMonth string, entries []Wo
 	b.WriteString(`</mergeCells></worksheet>`)
 	return b.String()
 }
-func (a *App) individualEmployeeStatsExportHandler(w http.ResponseWriter, r *http.Request, s Session) {
-	if requireGetMethod(w,r) {
-		return
-	}
-	idStr := strings.TrimSpace(r.URL.Query().Get("employee_id"))
-	id, err := strconv.ParseInt(idStr, 10, 64)
-	if err != nil || id <= 0 {
-		http.Error(w, "Invalid employee_id", http.StatusBadRequest)
-		return
-	}
-	emp, err := getEmployee(a.db, id)
-	if err != nil {
-		if errors.Is(err, errEmployeeNotFound) {
-			http.Error(w, "Employee not found", http.StatusNotFound)
-			return
-		}
-		log.Printf("экспорт статистики сотрудника: ошибка чтения сотрудника %d: %v", id, err)
-		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
-		return
-	}
-	scope := strings.TrimSpace(r.URL.Query().Get("scope"))
-	worksMonth := normalizeWorksMonth(r.URL.Query().Get("works_month"))
-	months, err := listEmployeeWorkMonths(a.db, id)
-	if err != nil {
-		log.Printf("экспорт статистики сотрудника: ошибка чтения списка месяцев: %v", err)
-		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
-		return
-	}
-	if len(months) == 0 {
-		months = []string{worksMonth}
-	}
-	var targetMonths []string
-	if scope == "all" {
-		targetMonths = months
-	} else {
-		targetMonths = []string{worksMonth}
-	}
-	sheets := make([]sheetData, 0, len(targetMonths))
-	if scope == "all" {
-		allEntries, err := listWorkEntriesByEmployee(a.db, id)
-		if err != nil {
-			log.Printf("экспорт статистики сотрудника: ошибка чтения записей: %v", err)
-			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
-			return
-		}
-		byMonth := make(map[string][]WorkEntry)
-		for _, e := range allEntries {
-			if len(e.WorkDate) >= 7 {
-				m := e.WorkDate[:7]
-				byMonth[m] = append(byMonth[m], e)
-			}
-		}
-		for _, m := range targetMonths {
-			sheets = append(sheets, sheetData{month: m, entries: byMonth[m]})
-		}
-	} else {
-		entries, err := listWorkEntriesByEmployeeAndMonth(a.db, id, worksMonth)
-		if err != nil {
-			log.Printf("экспорт статистики сотрудника: ошибка чтения записей за %s: %v", worksMonth, err)
-			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
-			return
-		}
-		sheets = append(sheets, sheetData{month: worksMonth, entries: entries})
-	}
-	fullName := formatFullName(emp.LastName, emp.FirstName, emp.MiddleName)
-	xlsxBytes, err := buildIndividualEmployeeStatsXLSX(emp.GroupName, fullName, sheets)
-	if err != nil {
-		log.Printf("экспорт статистики сотрудника: ошибка сборки xlsx: %v", err)
-		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
-		return
-	}
-	suffix := "all"
-	if scope != "all" {
-		suffix = worksMonth
-	}
-	filename := "employee_stats_" + fullName + "_" + suffix + ".xlsx"
-	setAttachmentHeaders(w, filename, len(xlsxBytes), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-	if _, err := w.Write(xlsxBytes); err != nil {
-		log.Printf("экспорт статистики сотрудника: ошибка записи ответа: %v", err)
-	}
-	a.auditOK(r, s.User, "export_individual_employee_stats", targetEmployee(emp.ID, emp.Login)+" scope="+scope)
-}
 func buildIndividualEmployeeStatsSheetXML(groupName, empName, worksMonth string, entries []WorkEntry) string {
 	var b strings.Builder
 	b.WriteString(headerXML)
 	b.WriteString(`<col min="1" max="1" width="15" customWidth="1"/>`+
-`<col min="2" max="2" width="60" customWidth="1"/>`+
-`<col min="3" max="3" width="22" customWidth="1"/>`+
-`<col min="4" max="4" width="25" customWidth="1"/>`+
-`</cols><sheetData>`)
+		`<col min="2" max="2" width="60" customWidth="1"/>`+
+		`<col min="3" max="3" width="22" customWidth="1"/>`+
+		`<col min="4" max="4" width="25" customWidth="1"/>`+
+		`</cols><sheetData>`)
 	fmt.Fprintf(&b, `<row r="1">`)
 	fmt.Fprintf(&b, `<c r="A1" t="inlineStr" s="6"><is><t xml:space="preserve">%s</t></is></c>`, xmlEscape("Сотрудник:"))
 	fmt.Fprintf(&b, `<c r="B1" t="inlineStr" s="0"><is><t xml:space="preserve">%s</t></is></c>`, xmlEscape(empName))
@@ -1099,10 +983,7 @@ func (a *App) exportEmployeesXLSXHandler(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	filename := "employees.xlsx"
-	setAttachmentHeaders(w, filename, len(data), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-	if _, err := w.Write(data); err != nil {
-		log.Printf("экспорт сотрудников (xlsx): ошибка записи ответа: %v", err)
-	}
+	writeXLSXResponse(w, filename, data)
 	a.auditOK(r, s.User, "export_employees_xlsx", "employees(count="+strconv.Itoa(len(employees))+")")
 }
 func buildEmployeesSheetXML(employees []Employee) string {
@@ -1232,10 +1113,7 @@ func (a *App) exportGroupsXLSXHandler(w http.ResponseWriter, r *http.Request, s 
 		return
 	}
 	filename := "groups.xlsx"
-	setAttachmentHeaders(w, filename, len(data), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-	if _, err := w.Write(data); err != nil {
-		log.Printf("экспорт отделов (xlsx): ошибка записи ответа: %v", err)
-	}
+	writeXLSXResponse(w, filename, data)
 	a.auditOK(r, s.User, "export_groups_xlsx", "groups(count="+strconv.Itoa(len(groups))+")")
 }
 func buildGroupsSheetXML(groups []Group) string {
@@ -1341,10 +1219,7 @@ func (a *App) exportProjectsXLSXHandler(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	filename := "projects.xlsx"
-	setAttachmentHeaders(w, filename, len(data), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-	if _, err := w.Write(data); err != nil {
-		log.Printf("экспорт проектов (xlsx): ошибка записи ответа: %v", err)
-	}
+	writeXLSXResponse(w, filename, data)
 	a.auditOK(r, s.User, "export_projects_xlsx", "projects(count="+strconv.Itoa(len(projects))+")")
 }
 func buildProjectsSheetXML(projects []Project) string {
