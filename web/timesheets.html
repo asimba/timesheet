@@ -239,6 +239,19 @@ data-ajax-month="works"
 </form>
 </div>
 </div>
+{{if .EditWork}}
+<div id="editWorkInitialData"
+data-id="{{.EditWork.ID}}"
+data-work-date="{{.EditWork.WorkDate}}"
+data-start-time="{{.EditWork.StartTime}}"
+data-project-id="{{.EditWork.ProjectID}}"
+data-comment="{{.EditWork.Comment}}"
+data-end="{{.EditWorkEnd}}"
+data-dur-h="{{.EditWorkDurationH}}"
+data-dur-m="{{.EditWorkDurationM}}"
+data-mode="{{.EditWorkMode}}"
+hidden></div>
+{{end}}
 <div class="modal-overlay" id="exportModalOverlay">
 <div class="modal" role="dialog" aria-modal="true" aria-labelledby="exportModalTitle">
 <h2 id="exportModalTitle">Экспорт табеля в Excel</h2>
