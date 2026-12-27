@@ -48,7 +48,7 @@ func (a *App) loadWorksMonthData(employeeID int64, month string) (*worksMonthDat
 	if employeeID <= 0 {
 		return out, nil
 	}
-	months, err := listWorkEntryMonths(a.db, employeeID)
+	months, err := listEmployeeWorkMonths(a.db, employeeID)
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +142,7 @@ func (a *App) resolveWorksMonth(employeeID int64, raw string) string {
 		return normalizeWorksMonth(raw)
 	}
 	if employeeID > 0 {
-		if months, err := listWorkEntryMonths(a.db, employeeID); err == nil && len(months) > 0 {
+		if months, err := listEmployeeWorkMonths(a.db, employeeID); err == nil && len(months) > 0 {
 			return months[len(months)-1]
 		}
 	}

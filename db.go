@@ -861,10 +861,6 @@ func listEmployeeWorkMonths(db *sql.DB, employeeID int64) ([]string, error) {
 	return months, rows.Err()
 }
 
-func listWorkEntryMonths(db *sql.DB, employeeID int64) ([]string, error) {
-	return listEmployeeWorkMonths(db, employeeID)
-}
-
 func getLastWorkEntry(db *sql.DB, employeeID int64) (*WorkEntry, error) {
 	var w WorkEntry
 	err := db.QueryRow(`
