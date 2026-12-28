@@ -56,6 +56,14 @@ func (a *App) makeBackup() error {
 	if _, err := os.Stat(dst); err == nil {
 		return fmt.Errorf("файл резервной копии уже существует: %s", dst)
 	}
+	if st, err := os.Stat(a.cfg.BackupDir); err != nil {
+		return fmt.Errorf("backup_dir недоступен: %w", err)
+	} else if !st.IsDir() {
+		return fmt.Errorf("backup_dir %q не является директорией", a.cfg.BackupDir)
+	}
+	if strings.ContainsAny(dst, "\x00\n\r") {
+		return fmt.Errorf("некорректный путь резервной копии: %q", dst)
+	}
 	escaped := strings.ReplaceAll(dst, "'", "''")
 	if _, err := a.db.Exec(`VACUUM INTO '` + escaped + `'`); err != nil {
 		return fmt.Errorf("VACUUM INTO: %w", err)
