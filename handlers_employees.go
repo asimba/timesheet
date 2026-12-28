@@ -412,11 +412,23 @@ func (a *App) nextEmployeeIDHandler(w http.ResponseWriter, r *http.Request, s Se
 		return
 	}
 	var nextID int64 = 1
-	err := a.db.QueryRow(`SELECT COALESCE(MAX(id), 0) + 1 FROM employees`).Scan(&nextID)
-	if err != nil {
+	if err := a.db.QueryRow(`SELECT COALESCE(MAX(id), 0) + 1 FROM employees`).Scan(&nextID); err != nil {
 		log.Printf("ошибка чтения следующего ID сотрудника: %v", err)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return
+	}
+	for i := int64(0); i < 1000; i++ {
+		login := "user" + strconv.FormatInt(nextID+i, 10)
+		var cnt int
+		if err := a.db.QueryRow(`SELECT COUNT(*) FROM employees WHERE login = ? COLLATE NOCASE`, login).Scan(&cnt); err != nil {
+			log.Printf("ошибка проверки свободного логина: %v", err)
+			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+			return
+		}
+		if cnt == 0 {
+			nextID = nextID + i
+			break
+		}
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
