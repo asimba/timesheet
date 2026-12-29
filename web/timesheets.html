@@ -109,7 +109,21 @@ data-ajax-month="works"
 {{if .WorksCanPrev}}href="/timesheets?{{if eq .Role "admin"}}employee_id={{.ViewedEmployeeID}}&{{end}}works_month={{.WorksPrevMonth}}"{{end}}>
 ← Предыдущий
 </a>
+{{if .WorksMonths}}
+<span class="month-select" id="works-month-select">
+<button type="button" class="page-link current month-select-btn" id="works-month-btn"
+aria-haspopup="true" aria-expanded="false">{{.WorksMonthLabel}}</button>
+<span class="month-select-menu" id="works-month-menu" hidden>
+{{range .WorksMonths}}
+<a class="month-select-item{{if eq .Value $.WorksMonth}} current{{end}}"
+href="/timesheets?{{if eq $.Role "admin"}}employee_id={{$.ViewedEmployeeID}}&{{end}}works_month={{.Value}}"
+data-month="{{.Value}}">{{.Label}}</a>
+{{end}}
+</span>
+</span>
+{{else}}
 <span class="page-link current">{{.WorksMonthLabel}}</span>
+{{end}}
 <a class="page-link{{if not .WorksCanNext}} disabled{{end}}"
 data-ajax-month="works"
 {{if .WorksCanNext}}href="/timesheets?{{if eq .Role "admin"}}employee_id={{.ViewedEmployeeID}}&{{end}}works_month={{.WorksNextMonth}}"{{end}}>

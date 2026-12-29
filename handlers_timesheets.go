@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -184,6 +185,30 @@ func monthLabel(month string) string {
 	}
 	return monthsRU[m] + " " + strconv.Itoa(y)
 }
+type worksMonthOption struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
+}
+func monthOptions(months []string, current string) []worksMonthOption {
+	seen := make(map[string]bool, len(months)+1)
+	all := make([]string, 0, len(months)+1)
+	if current != "" {
+		all = append(all, current)
+		seen[current] = true
+	}
+	for _, m := range months {
+		if m != "" && !seen[m] {
+			all = append(all, m)
+			seen[m] = true
+		}
+	}
+	sort.Strings(all)
+	opts := make([]worksMonthOption, 0, len(all))
+	for _, m := range all {
+		opts = append(opts, worksMonthOption{Value: m, Label: monthLabel(m)})
+	}
+	return opts
+}
 func (a *App) fillTimesheetsMonthData(data *TimesheetsData, actor, month string) {
 	data.WorksMonth = month
 	data.WorksMonthLabel = monthLabel(month)
@@ -214,6 +239,7 @@ func (a *App) fillTimesheetsMonthData(data *TimesheetsData, actor, month string)
 	data.WorksLastMonth = md.lastMonth
 	data.WorksCanFirst = md.canFirst
 	data.WorksCanLast = md.canLast
+	data.WorksMonths = monthOptions(md.months, month)
 	data.WorkEntries = md.entries
 	_ = actor
 }
@@ -263,6 +289,7 @@ func (a *App) writeWorksPartial(w http.ResponseWriter, r *http.Request, s Sessio
 		CanNext    bool       `json:"works_can_next"`
 		CanFirst   bool       `json:"works_can_first"`
 		CanLast    bool       `json:"works_can_last"`
+		Months     []worksMonthOption `json:"months"`
 		EmployeeID int64      `json:"employee_id"`
 	}{
 		Works:      make([]workJSON, 0, len(md.entries)),
@@ -276,6 +303,7 @@ func (a *App) writeWorksPartial(w http.ResponseWriter, r *http.Request, s Sessio
 		CanNext:    md.canNext,
 		CanFirst:   md.canFirst,
 		CanLast:    md.canLast,
+		Months:     monthOptions(md.months, worksMonth),
 		EmployeeID: employeeID,
 	}
 	for _, e := range md.entries {
