@@ -283,8 +283,12 @@ type TimesheetsData struct {
 	WorksMonthLabel string
 	WorksPrevMonth  string
 	WorksNextMonth  string
+	WorksFirstMonth string
+	WorksLastMonth  string
 	WorksCanPrev    bool
 	WorksCanNext    bool
+	WorksCanFirst   bool
+	WorksCanLast    bool
 
 	AddWorkDate      string
 	AddWorkStart     string

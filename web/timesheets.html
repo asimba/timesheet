@@ -97,6 +97,13 @@ data-confirm="Удалить запись от {{$w.WorkDate}} {{$w.StartTime}}?
 {{end}}
 <div class="pagination" id="works-pagination"
 data-month="{{.WorksMonth}}">
+{{if .WorksCanFirst}}
+<a class="page-link"
+data-ajax-month="works"
+href="/timesheets?{{if eq .Role "admin"}}employee_id={{.ViewedEmployeeID}}&{{end}}works_month={{.WorksFirstMonth}}">
+« Первый
+</a>
+{{end}}
 <a class="page-link{{if not .WorksCanPrev}} disabled{{end}}"
 data-ajax-month="works"
 {{if .WorksCanPrev}}href="/timesheets?{{if eq .Role "admin"}}employee_id={{.ViewedEmployeeID}}&{{end}}works_month={{.WorksPrevMonth}}"{{end}}>
@@ -108,6 +115,13 @@ data-ajax-month="works"
 {{if .WorksCanNext}}href="/timesheets?{{if eq .Role "admin"}}employee_id={{.ViewedEmployeeID}}&{{end}}works_month={{.WorksNextMonth}}"{{end}}>
 Следующий →
 </a>
+{{if .WorksCanLast}}
+<a class="page-link"
+data-ajax-month="works"
+href="/timesheets?{{if eq .Role "admin"}}employee_id={{.ViewedEmployeeID}}&{{end}}works_month={{.WorksLastMonth}}">
+Последний »
+</a>
+{{end}}
 </div>
 </div>
 <div class="modal-overlay" id="addWorkModalOverlay">

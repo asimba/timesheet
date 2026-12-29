@@ -119,6 +119,11 @@ data-total-pages="{{.GroupsTotalPages}}">
 {{if gt .GroupsPage 1}}
 <a class="page-link"
 data-ajax-page="groups"
+href="/config?{{configQuery . "groups_page" 1}}">
+« В начало
+</a>
+<a class="page-link"
+data-ajax-page="groups"
 href="/config?{{configQuery . "groups_page" (sub .GroupsPage 1)}}">
 ← Назад
 </a>
@@ -139,6 +144,11 @@ href="/config?{{configQuery $ "groups_page" $p}}">
 data-ajax-page="groups"
 href="/config?{{configQuery . "groups_page" (add .GroupsPage 1)}}">
 Вперёд →
+</a>
+<a class="page-link"
+data-ajax-page="groups"
+href="/config?{{configQuery . "groups_page" .GroupsTotalPages}}">
+В конец »
 </a>
 {{end}}
 {{end}}
@@ -265,6 +275,11 @@ data-total-pages="{{.EmployeesTotalPages}}">
 {{if gt .EmployeesPage 1}}
 <a class="page-link"
 data-ajax-page="employees"
+href="/config?{{configQuery . "employees_page" 1}}">
+« В начало
+</a>
+<a class="page-link"
+data-ajax-page="employees"
 href="/config?{{configQuery . "employees_page" (sub .EmployeesPage 1)}}">
 ← Назад
 </a>
@@ -285,6 +300,11 @@ href="/config?{{configQuery $ "employees_page" $p}}">
 data-ajax-page="employees"
 href="/config?{{configQuery . "employees_page" (add .EmployeesPage 1)}}">
 Вперёд →
+</a>
+<a class="page-link"
+data-ajax-page="employees"
+href="/config?{{configQuery . "employees_page" .EmployeesTotalPages}}">
+В конец »
 </a>
 {{end}}
 {{end}}
@@ -369,6 +389,11 @@ data-total-pages="{{.ProjectsTotalPages}}">
 {{if gt .ProjectsPage 1}}
 <a class="page-link"
 data-ajax-page="projects"
+href="/config?{{configQuery . "projects_page" 1}}">
+« В начало
+</a>
+<a class="page-link"
+data-ajax-page="projects"
 href="/config?{{configQuery . "projects_page" (sub .ProjectsPage 1)}}">
 ← Назад
 </a>
@@ -389,6 +414,11 @@ href="/config?{{configQuery $ "projects_page" $p}}">
 data-ajax-page="projects"
 href="/config?{{configQuery . "projects_page" (add .ProjectsPage 1)}}">
 Вперёд →
+</a>
+<a class="page-link"
+data-ajax-page="projects"
+href="/config?{{configQuery . "projects_page" .ProjectsTotalPages}}">
+В конец »
 </a>
 {{end}}
 {{end}}

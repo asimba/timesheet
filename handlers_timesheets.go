@@ -1,5 +1,4 @@
 package main
-
 import (
 	"encoding/json"
 	"errors"
@@ -9,12 +8,10 @@ import (
 	"strings"
 	"time"
 )
-
 var monthsRU = []string{
 	"", "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
 	"Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь",
 }
-
 type worksMonthData struct {
 	projects        []Project
 	projectKeywords map[int64]string
@@ -22,12 +19,15 @@ type worksMonthData struct {
 	months          []string
 	prevMonth       string
 	nextMonth       string
+	firstMonth      string
+	lastMonth       string
 	canPrev         bool
 	canNext         bool
+	canFirst        bool
+	canLast         bool
 	month           string
 	monthLabel      string
 }
-
 func (a *App) loadWorksMonthData(employeeID int64, month string) (*worksMonthData, error) {
 	projects, err := listProjects(a.db, "name", "asc", "")
 	if err != nil {
@@ -67,6 +67,16 @@ func (a *App) loadWorksMonthData(employeeID int64, month string) (*worksMonthDat
 			break
 		}
 	}
+	if len(months) > 0 {
+		out.firstMonth = months[0]
+		out.lastMonth = months[len(months)-1]
+		if out.firstMonth != month {
+			out.canFirst = true
+		}
+		if out.lastMonth != month {
+			out.canLast = true
+		}
+	}
 	entries, err := listWorkEntriesByMonth(a.db, employeeID, month)
 	if err != nil {
 		return nil, err
@@ -74,7 +84,6 @@ func (a *App) loadWorksMonthData(employeeID int64, month string) (*worksMonthDat
 	out.entries = entries
 	return out, nil
 }
-
 func (a *App) timesheetsHandler(w http.ResponseWriter, r *http.Request, s Session) {
 	if r.URL.Query().Get("partial") == "works" {
 		worksMonth := normalizeWorksMonth(r.URL.Query().Get("works_month"))
@@ -136,7 +145,6 @@ func (a *App) timesheetsHandler(w http.ResponseWriter, r *http.Request, s Sessio
 	}
 	http.Error(w, "Forbidden", http.StatusForbidden)
 }
-
 func (a *App) resolveWorksMonth(employeeID int64, raw string) string {
 	if raw != "" {
 		return normalizeWorksMonth(raw)
@@ -148,7 +156,6 @@ func (a *App) resolveWorksMonth(employeeID int64, raw string) string {
 	}
 	return time.Now().Format("2006-01")
 }
-
 func normalizeWorksMonth(s string) string {
 	if len(s) == 7 && s[4] == '-' {
 		y, err1 := strconv.Atoi(s[0:4])
@@ -159,7 +166,6 @@ func normalizeWorksMonth(s string) string {
 	}
 	return time.Now().Format("2006-01")
 }
-
 func monthParts(month string) (year, mon int, ok bool) {
 	if len(month) != 7 || month[4] != '-' {
 		return 0, 0, false
@@ -171,7 +177,6 @@ func monthParts(month string) (year, mon int, ok bool) {
 	}
 	return y, m, true
 }
-
 func monthLabel(month string) string {
 	y, m, ok := monthParts(month)
 	if !ok {
@@ -179,14 +184,17 @@ func monthLabel(month string) string {
 	}
 	return monthsRU[m] + " " + strconv.Itoa(y)
 }
-
 func (a *App) fillTimesheetsMonthData(data *TimesheetsData, actor, month string) {
 	data.WorksMonth = month
 	data.WorksMonthLabel = monthLabel(month)
 	data.WorksCanPrev = false
 	data.WorksCanNext = false
+	data.WorksCanFirst = false
+	data.WorksCanLast = false
 	data.WorksPrevMonth = ""
 	data.WorksNextMonth = ""
+	data.WorksFirstMonth = ""
+	data.WorksLastMonth = ""
 	if data.ViewedEmployeeID <= 0 {
 		_ = actor
 		return
@@ -202,10 +210,13 @@ func (a *App) fillTimesheetsMonthData(data *TimesheetsData, actor, month string)
 	data.WorksNextMonth = md.nextMonth
 	data.WorksCanPrev = md.canPrev
 	data.WorksCanNext = md.canNext
+	data.WorksFirstMonth = md.firstMonth
+	data.WorksLastMonth = md.lastMonth
+	data.WorksCanFirst = md.canFirst
+	data.WorksCanLast = md.canLast
 	data.WorkEntries = md.entries
 	_ = actor
 }
-
 func (a *App) writeWorksPartial(w http.ResponseWriter, r *http.Request, s Session, worksMonth string) {
 	employeeID := s.EmployeeID
 	if s.Role == RoleAdmin {
@@ -246,8 +257,12 @@ func (a *App) writeWorksPartial(w http.ResponseWriter, r *http.Request, s Sessio
 		MonthLabel string     `json:"works_month_label"`
 		PrevMonth  string     `json:"works_prev"`
 		NextMonth  string     `json:"works_next"`
+		FirstMonth string     `json:"works_first"`
+		LastMonth  string     `json:"works_last"`
 		CanPrev    bool       `json:"works_can_prev"`
 		CanNext    bool       `json:"works_can_next"`
+		CanFirst   bool       `json:"works_can_first"`
+		CanLast    bool       `json:"works_can_last"`
 		EmployeeID int64      `json:"employee_id"`
 	}{
 		Works:      make([]workJSON, 0, len(md.entries)),
@@ -255,8 +270,12 @@ func (a *App) writeWorksPartial(w http.ResponseWriter, r *http.Request, s Sessio
 		MonthLabel: md.monthLabel,
 		PrevMonth:  md.prevMonth,
 		NextMonth:  md.nextMonth,
+		FirstMonth: md.firstMonth,
+		LastMonth:  md.lastMonth,
 		CanPrev:    md.canPrev,
 		CanNext:    md.canNext,
+		CanFirst:   md.canFirst,
+		CanLast:    md.canLast,
 		EmployeeID: employeeID,
 	}
 	for _, e := range md.entries {
@@ -274,7 +293,6 @@ func (a *App) writeWorksPartial(w http.ResponseWriter, r *http.Request, s Sessio
 		log.Printf("ошибка сериализации записей табеля в JSON: %v", err)
 	}
 }
-
 func (a *App) addWorkEntryHandler(w http.ResponseWriter, r *http.Request, s Session) {
 	employeeID := s.EmployeeID
 	if s.Role == RoleAdmin {
@@ -508,7 +526,6 @@ func (a *App) addWorkEntryHandler(w http.ResponseWriter, r *http.Request, s Sess
 	}
 	http.Redirect(w, r, redirect, http.StatusSeeOther)
 }
-
 func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request, s Session) {
 	idStr := strings.TrimSpace(r.FormValue("id"))
 	id, err := strconv.ParseInt(idStr, 10, 64)
@@ -753,7 +770,6 @@ func (a *App) editWorkEntryHandler(w http.ResponseWriter, r *http.Request, s Ses
 	}
 	http.Redirect(w, r, redirect, http.StatusSeeOther)
 }
-
 func (a *App) deleteWorkEntryHandler(w http.ResponseWriter, r *http.Request, s Session) {
 	idStr := strings.TrimSpace(r.FormValue("id"))
 	id, err := strconv.ParseInt(idStr, 10, 64)
@@ -792,13 +808,21 @@ func (a *App) deleteWorkEntryHandler(w http.ResponseWriter, r *http.Request, s S
 	}
 	a.auditOKWorkEntry(r, s.User, "delete", id, existing.EmployeeID, existing.ProjectID, existing.WorkDate, existing.StartTime, existing.DurationMinutes)
 	month := normalizeWorksMonth(monthFromWorkDate(existing.WorkDate))
-	redirect := "/timesheets?works_month=" + month
+	if months, mErr := listEmployeeWorkMonths(a.db, existing.EmployeeID); mErr == nil && !containsMonth(months, month) {
+		month = nearestMonthWithEntries(months, month)
+	}
+	redirect := "/timesheets"
+	if month != "" {
+		redirect += "?works_month=" + month
+	}
 	if s.Role == RoleAdmin {
-		redirect = "/timesheets?employee_id=" + strconv.FormatInt(existing.EmployeeID, 10) + "&works_month=" + month
+		redirect = "/timesheets?employee_id=" + strconv.FormatInt(existing.EmployeeID, 10)
+		if month != "" {
+			redirect += "&works_month=" + month
+		}
 	}
 	http.Redirect(w, r, redirect, http.StatusSeeOther)
 }
-
 func (a *App) renderTimesheetsError(w http.ResponseWriter, r *http.Request, s Session, employeeID int64, month, msg string) {
 	if employeeID <= 0 {
 		employeeID = a.viewedEmployeeIDFromRequest(s, r)
@@ -831,7 +855,6 @@ func (a *App) renderTimesheetsError(w http.ResponseWriter, r *http.Request, s Se
 		log.Printf("ошибка рендера timesheets: %v", err)
 	}
 }
-
 func (a *App) viewedEmployeeIDFromRequest(s Session, r *http.Request) int64 {
 	if s.Role != RoleAdmin {
 		return s.EmployeeID
@@ -848,7 +871,6 @@ func (a *App) viewedEmployeeIDFromRequest(s Session, r *http.Request) int64 {
 	}
 	return 0
 }
-
 func (a *App) renderTimesheets(w http.ResponseWriter, r *http.Request, data TimesheetsData) {
 	data.CSRFToken = a.csrfTokenForTemplate(r)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -856,7 +878,6 @@ func (a *App) renderTimesheets(w http.ResponseWriter, r *http.Request, data Time
 		log.Printf("ошибка рендера timesheets: %v", err)
 	}
 }
-
 func (a *App) isEditableWorkDate(role Role, workDate string) bool {
 	if role == RoleAdmin {
 		return true
@@ -870,11 +891,9 @@ func (a *App) isEditableWorkDate(role Role, workDate string) bool {
 	limitDate := time.Date(limit.Year(), limit.Month(), limit.Day(), 0, 0, 0, 0, time.Local)
 	return !dDate.Before(limitDate)
 }
-
 func (a *App) minWorkDate() string {
 	return time.Now().AddDate(0, 0, -a.cfg.WorkEntriesEditDays).Format("2006-01-02")
 }
-
 func isWorkDateAllowed(workDate string) bool {
 	d, err := time.Parse("2006-01-02", workDate)
 	if err != nil {
@@ -885,7 +904,6 @@ func isWorkDateAllowed(workDate string) bool {
 	limitDate := time.Date(limit.Year(), limit.Month(), limit.Day(), 0, 0, 0, 0, time.Local)
 	return !dDate.After(limitDate)
 }
-
 func computeDurationMinutes(startTime, mode, endTime, durHStr, durMStr string) (int64, string) {
 	startMin, ok := parseHHMM(startTime)
 	if !ok {
@@ -929,7 +947,6 @@ func computeDurationMinutes(startTime, mode, endTime, durHStr, durMStr string) (
 	}
 	return duration, ""
 }
-
 func formatFullName(last, first, middle string) string {
 	s := last
 	if first != "" {
@@ -946,7 +963,6 @@ func formatFullName(last, first, middle string) string {
 	}
 	return s
 }
-
 func targetWorkEntry(w *WorkEntry) string {
 	return "work_entry(id=" + strconv.FormatInt(w.ID, 10) +
 		", employee_id=" + strconv.FormatInt(w.EmployeeID, 10) +
@@ -954,4 +970,23 @@ func targetWorkEntry(w *WorkEntry) string {
 		", date=" + w.WorkDate +
 		", start=" + w.StartTime +
 		", duration_min=" + strconv.FormatInt(w.DurationMinutes, 10) + ")"
+}
+func containsMonth(months []string, m string) bool {
+	for _, v := range months {
+		if v == m {
+			return true
+		}
+	}
+	return false
+}
+func nearestMonthWithEntries(months []string, after string) string {
+	for _, m := range months {
+		if m > after {
+			return m
+		}
+	}
+	if len(months) > 0 {
+		return months[len(months)-1]
+	}
+	return ""
 }
