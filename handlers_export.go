@@ -1,4 +1,5 @@
 package main
+
 import (
 	"database/sql"
 	"encoding/csv"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 )
+
 func setAttachmentHeaders(w http.ResponseWriter, filename string, contentLength int, contentType string) {
 	safe := sanitizeFilename(filename)
 	ascii := make([]byte, 0, len(safe))
@@ -100,7 +102,7 @@ func resolveExportSheets(
 	return sheets, nil
 }
 func (a *App) exportTimesheetsHandler(w http.ResponseWriter, r *http.Request, s Session) {
-	if requireGetMethod(w,r) {
+	if requireGetMethod(w, r) {
 		return
 	}
 	employeeID := s.EmployeeID
@@ -177,7 +179,7 @@ func (a *App) exportTimesheetsHandler(w http.ResponseWriter, r *http.Request, s 
 		targetEmployee(emp.ID, emp.Login)+" scope="+scope+" month="+worksMonth)
 }
 func (a *App) groupStatsExportHandler(w http.ResponseWriter, r *http.Request, s Session) {
-	if requireGetMethod(w,r) {
+	if requireGetMethod(w, r) {
 		return
 	}
 	id, err := parsePositiveIDParam(r, "group_id")
@@ -220,7 +222,7 @@ func (a *App) groupStatsExportHandler(w http.ResponseWriter, r *http.Request, s 
 	a.auditOK(r, s.User, "export_group_stats", targetGroup(group.ID, group.Name)+" scope="+scope)
 }
 func (a *App) employeeStatsExportHandler(w http.ResponseWriter, r *http.Request, s Session) {
-	if requireGetMethod(w,r) {
+	if requireGetMethod(w, r) {
 		return
 	}
 	id, err := parsePositiveIDParam(r, "group_id")
@@ -263,7 +265,7 @@ func (a *App) employeeStatsExportHandler(w http.ResponseWriter, r *http.Request,
 	a.auditOK(r, s.User, "export_employee_stats", targetGroup(group.ID, group.Name)+" scope="+scope)
 }
 func (a *App) projectStatsExportHandler(w http.ResponseWriter, r *http.Request, s Session) {
-	if requireGetMethod(w,r) {
+	if requireGetMethod(w, r) {
 		return
 	}
 	id, err := parsePositiveIDParam(r, "project_id")
@@ -310,7 +312,7 @@ func (a *App) projectStatsExportHandler(w http.ResponseWriter, r *http.Request, 
 	a.auditOK(r, s.User, "export_project_stats", targetProject(project.ID, project.Name, project.Code)+" scope="+scope)
 }
 func (a *App) individualEmployeeStatsExportHandler(w http.ResponseWriter, r *http.Request, s Session) {
-	if requireGetMethod(w,r) {
+	if requireGetMethod(w, r) {
 		return
 	}
 	id, err := parsePositiveIDParam(r, "employee_id")
@@ -401,7 +403,7 @@ func buildSheetXML(emp *Employee, worksMonth string, entries []WorkEntry, projec
 	fmt.Fprintf(&b, `<c r="A2" t="inlineStr" s="6"><is><t xml:space="preserve">%s</t></is></c>`,
 		xmlEscape("Отдел"))
 	fmt.Fprintf(&b, `<c r="C2" t="inlineStr" s="0"><is><t xml:space="preserve">%s</t></is></c>`,
-			xmlEscape(emp.GroupName))
+		xmlEscape(emp.GroupName))
 	b.WriteString(`</row>`)
 	fmt.Fprintf(&b, `<row r="3">`)
 	fmt.Fprintf(&b, `<c r="A3" t="inlineStr" s="6"><is><t xml:space="preserve">%s</t></is></c>`,
@@ -506,11 +508,11 @@ func buildSheetXML(emp *Employee, worksMonth string, entries []WorkEntry, projec
 func buildGroupStatsSheetXML(group *Group, worksMonth string, entries []WorkEntry) string {
 	var b strings.Builder
 	b.WriteString(headerXML)
-	b.WriteString(`<col min="1" max="1" width="8" customWidth="1"/>`+
-		`<col min="2" max="2" width="60" customWidth="1"/>`+
-		`<col min="3" max="3" width="22" customWidth="1"/>`+
-		`<col min="4" max="4" width="25" customWidth="1"/>`+
-		`<col min="5" max="5" width="50" customWidth="1"/>`+
+	b.WriteString(`<col min="1" max="1" width="8" customWidth="1"/>` +
+		`<col min="2" max="2" width="60" customWidth="1"/>` +
+		`<col min="3" max="3" width="22" customWidth="1"/>` +
+		`<col min="4" max="4" width="25" customWidth="1"/>` +
+		`<col min="5" max="5" width="50" customWidth="1"/>` +
 		`</cols><sheetData>`)
 	fmt.Fprintf(&b, `<row r="1" ht="20" customHeight="1">`)
 	fmt.Fprintf(&b, `<c r="A1" t="inlineStr" s="13"><is><t xml:space="preserve">%s</t></is></c>`,
@@ -582,16 +584,16 @@ func buildGroupStatsSheetXML(group *Group, worksMonth string, entries []WorkEntr
 		shifts := float64(rd.duration) / 480.0
 		fmt.Fprintf(&b, `<c r="D%d" s="12"><f>C%d*1440/480</f><v>%s</v></c>`, rowNum, rowNum, strconv.FormatFloat(shifts, 'f', -1, 64))
 		sort.SliceStable(rd.employees, func(i, j int) bool {
-		    di, dj := rd.empDuration[rd.employees[i]], rd.empDuration[rd.employees[j]]
-		    if di != dj {
-		        return di > dj
-		    }
-		    return rd.employees[i] < rd.employees[j]
+			di, dj := rd.empDuration[rd.employees[i]], rd.empDuration[rd.employees[j]]
+			if di != dj {
+				return di > dj
+			}
+			return rd.employees[i] < rd.employees[j]
 		})
 		empList := make([]string, 0, len(rd.employees))
 		for _, name := range rd.employees {
-		    days := float64(rd.empDuration[name]) / 480.0
-		    empList = append(empList, fmt.Sprintf("%s (%.2f раб.дн.)", name, days))
+			days := float64(rd.empDuration[name]) / 480.0
+			empList = append(empList, fmt.Sprintf("%s (%.2f раб.дн.)", name, days))
 		}
 		fmt.Fprintf(&b, `<c r="E%d" t="inlineStr" s="14"><is><t xml:space="preserve">%s</t></is></c>`,
 			rowNum, xmlEscape(strings.Join(empList, ",\n")))
@@ -631,10 +633,10 @@ func buildGroupStatsSheetXML(group *Group, worksMonth string, entries []WorkEntr
 func buildEmployeeStatsSheetXML(groupName, worksMonth string, entries []WorkEntry) string {
 	var b strings.Builder
 	b.WriteString(headerXML)
-	b.WriteString(`<col min="1" max="1" width="8" customWidth="1"/>`+
-		`<col min="2" max="2" width="40" customWidth="1"/>`+
-		`<col min="3" max="3" width="22" customWidth="1"/>`+
-		`<col min="4" max="4" width="25" customWidth="1"/>`+
+	b.WriteString(`<col min="1" max="1" width="8" customWidth="1"/>` +
+		`<col min="2" max="2" width="40" customWidth="1"/>` +
+		`<col min="3" max="3" width="22" customWidth="1"/>` +
+		`<col min="4" max="4" width="25" customWidth="1"/>` +
 		`</cols><sheetData>`)
 	fmt.Fprintf(&b, `<row r="1" ht="20" customHeight="1">`)
 	fmt.Fprintf(&b, `<c r="A1" t="inlineStr" s="13"><is><t xml:space="preserve">%s</t></is></c>`,
@@ -718,11 +720,11 @@ func buildEmployeeStatsSheetXML(groupName, worksMonth string, entries []WorkEntr
 func buildProjectStatsSheetXML(project *Project, worksMonth string, entries []WorkEntry) string {
 	var b strings.Builder
 	b.WriteString(headerXML)
-	b.WriteString(`<col min="1" max="1" width="15" customWidth="1"/>`+
-		`<col min="2" max="2" width="40" customWidth="1"/>`+
-		`<col min="3" max="3" width="22" customWidth="1"/>`+
-		`<col min="4" max="4" width="25" customWidth="1"/>`+
-		`<col min="5" max="5" width="50" customWidth="1"/>`+
+	b.WriteString(`<col min="1" max="1" width="15" customWidth="1"/>` +
+		`<col min="2" max="2" width="40" customWidth="1"/>` +
+		`<col min="3" max="3" width="22" customWidth="1"/>` +
+		`<col min="4" max="4" width="25" customWidth="1"/>` +
+		`<col min="5" max="5" width="50" customWidth="1"/>` +
 		`</cols><sheetData>`)
 	fmt.Fprintf(&b, `<row r="1" ht="20" customHeight="1">`)
 	fmt.Fprintf(&b, `<c r="A1" t="inlineStr" s="13"><is><t xml:space="preserve">%s</t></is></c>`,
@@ -789,16 +791,16 @@ func buildProjectStatsSheetXML(project *Project, worksMonth string, entries []Wo
 		shifts := float64(rd.duration) / 480.0
 		fmt.Fprintf(&b, `<c r="D%d" s="12"><f>C%d*1440/480</f><v>%s</v></c>`, rowNum, rowNum, strconv.FormatFloat(shifts, 'f', -1, 64))
 		sort.SliceStable(rd.employees, func(i, j int) bool {
-		    di, dj := rd.empDuration[rd.employees[i]], rd.empDuration[rd.employees[j]]
-		    if di != dj {
-		        return di > dj
-		    }
-		    return rd.employees[i] < rd.employees[j]
+			di, dj := rd.empDuration[rd.employees[i]], rd.empDuration[rd.employees[j]]
+			if di != dj {
+				return di > dj
+			}
+			return rd.employees[i] < rd.employees[j]
 		})
 		empList := make([]string, 0, len(rd.employees))
 		for _, name := range rd.employees {
-		    days := float64(rd.empDuration[name]) / 480.0
-		    empList = append(empList, fmt.Sprintf("%s (%.2f раб.дн.)", name, days))
+			days := float64(rd.empDuration[name]) / 480.0
+			empList = append(empList, fmt.Sprintf("%s (%.2f раб.дн.)", name, days))
 		}
 		fmt.Fprintf(&b, `<c r="E%d" t="inlineStr" s="14"><is><t xml:space="preserve">%s</t></is></c>`,
 			rowNum, xmlEscape(strings.Join(empList, ",\n")))
@@ -834,10 +836,10 @@ func buildProjectStatsSheetXML(project *Project, worksMonth string, entries []Wo
 func buildIndividualEmployeeStatsSheetXML(groupName, empName, worksMonth string, entries []WorkEntry) string {
 	var b strings.Builder
 	b.WriteString(headerXML)
-	b.WriteString(`<col min="1" max="1" width="15" customWidth="1"/>`+
-		`<col min="2" max="2" width="60" customWidth="1"/>`+
-		`<col min="3" max="3" width="22" customWidth="1"/>`+
-		`<col min="4" max="4" width="25" customWidth="1"/>`+
+	b.WriteString(`<col min="1" max="1" width="15" customWidth="1"/>` +
+		`<col min="2" max="2" width="60" customWidth="1"/>` +
+		`<col min="3" max="3" width="22" customWidth="1"/>` +
+		`<col min="4" max="4" width="25" customWidth="1"/>` +
 		`</cols><sheetData>`)
 	fmt.Fprintf(&b, `<row r="1">`)
 	fmt.Fprintf(&b, `<c r="A1" t="inlineStr" s="6"><is><t xml:space="preserve">%s</t></is></c>`, xmlEscape("Сотрудник:"))
@@ -928,7 +930,7 @@ func buildIndividualEmployeeStatsSheetXML(groupName, empName, worksMonth string,
 	return b.String()
 }
 func (a *App) exportEmployeesCSVHandler(w http.ResponseWriter, r *http.Request, s Session) {
-	if requireGetMethod(w,r) {
+	if requireGetMethod(w, r) {
 		return
 	}
 	employees, err := listEmployees(a.db, "last_name", "asc", 0, "")
@@ -967,7 +969,7 @@ func (a *App) exportEmployeesCSVHandler(w http.ResponseWriter, r *http.Request, 
 	a.auditOK(r, s.User, "export_employees_csv", "employees(count="+strconv.Itoa(len(employees))+")")
 }
 func (a *App) exportEmployeesXLSXHandler(w http.ResponseWriter, r *http.Request, s Session) {
-	if requireGetMethod(w,r) {
+	if requireGetMethod(w, r) {
 		return
 	}
 	employees, err := listEmployees(a.db, "last_name", "asc", 0, "")
@@ -1060,7 +1062,7 @@ func buildEmployeesSheetXML(employees []Employee) string {
 	return b.String()
 }
 func (a *App) exportGroupsCSVHandler(w http.ResponseWriter, r *http.Request, s Session) {
-	if requireGetMethod(w,r) {
+	if requireGetMethod(w, r) {
 		return
 	}
 	groups, err := listGroups(a.db, "asc")
@@ -1097,7 +1099,7 @@ func (a *App) exportGroupsCSVHandler(w http.ResponseWriter, r *http.Request, s S
 	a.auditOK(r, s.User, "export_groups_csv", "groups(count="+strconv.Itoa(len(groups))+")")
 }
 func (a *App) exportGroupsXLSXHandler(w http.ResponseWriter, r *http.Request, s Session) {
-	if requireGetMethod(w,r) {
+	if requireGetMethod(w, r) {
 		return
 	}
 	groups, err := listGroups(a.db, "asc")
@@ -1165,7 +1167,7 @@ func buildGroupsSheetXML(groups []Group) string {
 	return b.String()
 }
 func (a *App) exportProjectsCSVHandler(w http.ResponseWriter, r *http.Request, s Session) {
-	if requireGetMethod(w,r) {
+	if requireGetMethod(w, r) {
 		return
 	}
 	projects, err := listProjects(a.db, "name", "asc", "")
@@ -1203,7 +1205,7 @@ func (a *App) exportProjectsCSVHandler(w http.ResponseWriter, r *http.Request, s
 	a.auditOK(r, s.User, "export_projects_csv", "projects(count="+strconv.Itoa(len(projects))+")")
 }
 func (a *App) exportProjectsXLSXHandler(w http.ResponseWriter, r *http.Request, s Session) {
-	if requireGetMethod(w,r) {
+	if requireGetMethod(w, r) {
 		return
 	}
 	projects, err := listProjects(a.db, "name", "asc", "")

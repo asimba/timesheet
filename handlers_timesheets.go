@@ -1,4 +1,5 @@
 package main
+
 import (
 	"encoding/json"
 	"errors"
@@ -9,10 +10,12 @@ import (
 	"strings"
 	"time"
 )
+
 var monthsRU = []string{
 	"", "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
 	"Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь",
 }
+
 type worksMonthData struct {
 	projects        []Project
 	projectKeywords map[int64]string
@@ -29,6 +32,7 @@ type worksMonthData struct {
 	month           string
 	monthLabel      string
 }
+
 func (a *App) loadWorksMonthData(employeeID int64, month string) (*worksMonthData, error) {
 	projects, err := listProjects(a.db, "name", "asc", "")
 	if err != nil {
@@ -185,10 +189,12 @@ func monthLabel(month string) string {
 	}
 	return monthsRU[m] + " " + strconv.Itoa(y)
 }
+
 type worksMonthOption struct {
 	Value string `json:"value"`
 	Label string `json:"label"`
 }
+
 func monthOptions(months []string, current string) []worksMonthOption {
 	seen := make(map[string]bool, len(months)+1)
 	all := make([]string, 0, len(months)+1)
@@ -278,19 +284,19 @@ func (a *App) writeWorksPartial(w http.ResponseWriter, r *http.Request, s Sessio
 		Comment         string `json:"comment"`
 	}
 	resp := struct {
-		Works      []workJSON `json:"works"`
-		Month      string     `json:"works_month"`
-		MonthLabel string     `json:"works_month_label"`
-		PrevMonth  string     `json:"works_prev"`
-		NextMonth  string     `json:"works_next"`
-		FirstMonth string     `json:"works_first"`
-		LastMonth  string     `json:"works_last"`
-		CanPrev    bool       `json:"works_can_prev"`
-		CanNext    bool       `json:"works_can_next"`
-		CanFirst   bool       `json:"works_can_first"`
-		CanLast    bool       `json:"works_can_last"`
+		Works      []workJSON         `json:"works"`
+		Month      string             `json:"works_month"`
+		MonthLabel string             `json:"works_month_label"`
+		PrevMonth  string             `json:"works_prev"`
+		NextMonth  string             `json:"works_next"`
+		FirstMonth string             `json:"works_first"`
+		LastMonth  string             `json:"works_last"`
+		CanPrev    bool               `json:"works_can_prev"`
+		CanNext    bool               `json:"works_can_next"`
+		CanFirst   bool               `json:"works_can_first"`
+		CanLast    bool               `json:"works_can_last"`
 		Months     []worksMonthOption `json:"months"`
-		EmployeeID int64      `json:"employee_id"`
+		EmployeeID int64              `json:"employee_id"`
 	}{
 		Works:      make([]workJSON, 0, len(md.entries)),
 		Month:      worksMonth,
@@ -311,7 +317,7 @@ func (a *App) writeWorksPartial(w http.ResponseWriter, r *http.Request, s Sessio
 			ID: e.ID, EmployeeID: e.EmployeeID, EmployeeLogin: e.EmployeeLogin,
 			ProjectID: e.ProjectID, ProjectName: e.ProjectName, ProjectCode: e.ProjectCode,
 			ProjectKeyword: md.projectKeywords[e.ProjectID],
-			WorkDate: e.WorkDate, StartTime: e.StartTime,
+			WorkDate:       e.WorkDate, StartTime: e.StartTime,
 			DurationMinutes: e.DurationMinutes, Comment: e.Comment,
 		})
 	}

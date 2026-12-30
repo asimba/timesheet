@@ -1,7 +1,9 @@
 package main
+
 import (
 	"strings"
 )
+
 func sanitizeFilename(s string) string {
 	cleaned := strings.Map(func(r rune) rune {
 		switch r {

@@ -1,4 +1,5 @@
 package main
+
 import (
 	"archive/zip"
 	"bytes"
@@ -7,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 )
+
 type cell struct {
 	v        string
 	style    int
@@ -31,6 +33,7 @@ type rowData struct {
 	empSeen     map[string]bool
 	empDuration map[string]int64
 }
+
 func colWidthFromMaxLen(maxLen int) float64 {
 	if maxLen <= 0 {
 		maxLen = 1
@@ -75,12 +78,12 @@ func writeRow(b *strings.Builder, rowNum int, cells []cell, style int, writeEmpt
 }
 func buildContentTypesXML(sheetCount int) string {
 	var b strings.Builder
-	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`+
-	`<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">`+
-	`<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>`+
-	`<Default Extension="xml" ContentType="application/xml"/>`+
-	`<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>`+
-	`<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>`)
+	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+		`<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+		`<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
+		`<Default Extension="xml" ContentType="application/xml"/>` +
+		`<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>` +
+		`<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>`)
 	for i := 1; i <= sheetCount; i++ {
 		fmt.Fprintf(&b, `<Override PartName="/xl/worksheets/sheet%d.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`, i)
 	}
@@ -89,9 +92,9 @@ func buildContentTypesXML(sheetCount int) string {
 }
 func buildWorkbookXMLMulti(sheets []sheetData) string {
 	var b strings.Builder
-	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`+
-	`<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" `+
-	`xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>`)
+	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+		`<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ` +
+		`xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>`)
 	for i, sh := range sheets {
 		name := monthLabel(sh.month)
 		if name == "" {
@@ -169,14 +172,32 @@ func packageXLSX(
 		body []byte
 	}, 0, 5+len(sheets))
 	files = append(files,
-		struct{ name string; body []byte }{"[Content_Types].xml", []byte(buildContentTypesXML(len(sheets)))},
-		struct{ name string; body []byte }{"_rels/.rels", []byte(rootRelsXML)},
-		struct{ name string; body []byte }{"xl/workbook.xml", []byte(buildWorkbook(sheets))},
-		struct{ name string; body []byte }{"xl/_rels/workbook.xml.rels", []byte(buildWorkbookRelsXMLMulti(len(sheets)))},
-		struct{ name string; body []byte }{"xl/styles.xml", []byte(stylesXML)},
+		struct {
+			name string
+			body []byte
+		}{"[Content_Types].xml", []byte(buildContentTypesXML(len(sheets)))},
+		struct {
+			name string
+			body []byte
+		}{"_rels/.rels", []byte(rootRelsXML)},
+		struct {
+			name string
+			body []byte
+		}{"xl/workbook.xml", []byte(buildWorkbook(sheets))},
+		struct {
+			name string
+			body []byte
+		}{"xl/_rels/workbook.xml.rels", []byte(buildWorkbookRelsXMLMulti(len(sheets)))},
+		struct {
+			name string
+			body []byte
+		}{"xl/styles.xml", []byte(stylesXML)},
 	)
 	for i, sh := range sheets {
-		files = append(files, struct{ name string; body []byte }{
+		files = append(files, struct {
+			name string
+			body []byte
+		}{
 			fmt.Sprintf("xl/worksheets/sheet%d.xml", i+1),
 			[]byte(buildSheet(sh.month, sh.entries)),
 		})
@@ -243,67 +264,68 @@ func buildIndividualEmployeeStatsXLSX(groupName, empName string, sheets []sheetD
 		},
 	)
 }
-const headerXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`+
-	`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`+
+
+const headerXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+	`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
 	`<cols>`
 const xlsxContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-const rootRelsXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`+
-	`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">`+
-	`<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>`+
+const rootRelsXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+	`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+	`<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>` +
 	`</Relationships>`
-const buildEmployeesWorkbookXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`+
-	`<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">`+
+const buildEmployeesWorkbookXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+	`<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
 	`<sheets><sheet name="Сотрудники" sheetId="1" r:id="rId1"/></sheets></workbook>`
-const buildGroupsWorkbookXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`+
-	`<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">`+
+const buildGroupsWorkbookXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+	`<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
 	`<sheets><sheet name="Группы и отделы" sheetId="1" r:id="rId1"/></sheets></workbook>`
-const buildProjectsWorkbookXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`+
-	`<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">`+
+const buildProjectsWorkbookXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+	`<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
 	`<sheets><sheet name="Объекты и проекты" sheetId="1" r:id="rId1"/></sheets></workbook>`
-const stylesXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`+
-	`<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`+
-	`<numFmts count="2">`+
-		`<numFmt numFmtId="165" formatCode="[hh]:mm"/>`+
-		`<numFmt numFmtId="166" formatCode="0.00"/>`+
-	`</numFmts>`+
-	`<fonts count="2">`+
-		`<font><sz val="11"/><name val="Calibri"/></font>`+
-		`<font><b/><sz val="11"/><name val="Calibri"/></font>`+
-	`</fonts>`+
-	`<fills count="1">`+
-		`<fill><patternFill patternType="none"/></fill>`+
-	`</fills>`+
-	`<borders count="2">`+
-		`<border><left/><right/><top/><bottom/><diagonal/></border>`+
-		`<border>`+
-			`<left style="thin"><color rgb="FF000000"/></left>`+
-			`<right style="thin"><color rgb="FF000000"/></right>`+
-			`<top style="thin"><color rgb="FF000000"/></top>`+
-			`<bottom style="thin"><color rgb="FF000000"/></bottom>`+
-			`<diagonal/>`+
-		`</border>`+
-	`</borders>`+
-	`<cellStyleXfs count="2">`+
-		`<xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>`+
-		`<xf numFmtId="0" fontId="0" fillId="0" borderId="1" applyBorder="1"/>`+
-	`</cellStyleXfs>`+
-	`<cellXfs count="17">`+
-		`<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="center"/></xf>`+
-		`<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`+
-		`<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`+
-		`<xf numFmtId="0" fontId="1" fillId="0" borderId="1" xfId="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`+
-		`<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>`+
-		`<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>`+
-		`<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>`+
-		`<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`+
-		`<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>`+
-		`<xf numFmtId="0" fontId="1" fillId="0" borderId="1" xfId="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>`+
-		`<xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="1" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`+
-		`<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>`+
-		`<xf numFmtId="166" fontId="0" fillId="0" borderId="1" xfId="1" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`+
-		`<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>`+
-		`<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>`+
-		`<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="right" vertical="center" wrapText="1"/></xf>`+
-		`<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>`+
-	`</cellXfs>`+
+const stylesXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+	`<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
+	`<numFmts count="2">` +
+	`<numFmt numFmtId="165" formatCode="[hh]:mm"/>` +
+	`<numFmt numFmtId="166" formatCode="0.00"/>` +
+	`</numFmts>` +
+	`<fonts count="2">` +
+	`<font><sz val="11"/><name val="Calibri"/></font>` +
+	`<font><b/><sz val="11"/><name val="Calibri"/></font>` +
+	`</fonts>` +
+	`<fills count="1">` +
+	`<fill><patternFill patternType="none"/></fill>` +
+	`</fills>` +
+	`<borders count="2">` +
+	`<border><left/><right/><top/><bottom/><diagonal/></border>` +
+	`<border>` +
+	`<left style="thin"><color rgb="FF000000"/></left>` +
+	`<right style="thin"><color rgb="FF000000"/></right>` +
+	`<top style="thin"><color rgb="FF000000"/></top>` +
+	`<bottom style="thin"><color rgb="FF000000"/></bottom>` +
+	`<diagonal/>` +
+	`</border>` +
+	`</borders>` +
+	`<cellStyleXfs count="2">` +
+	`<xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>` +
+	`<xf numFmtId="0" fontId="0" fillId="0" borderId="1" applyBorder="1"/>` +
+	`</cellStyleXfs>` +
+	`<cellXfs count="17">` +
+	`<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="center"/></xf>` +
+	`<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>` +
+	`<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>` +
+	`<xf numFmtId="0" fontId="1" fillId="0" borderId="1" xfId="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>` +
+	`<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>` +
+	`<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>` +
+	`<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>` +
+	`<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>` +
+	`<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>` +
+	`<xf numFmtId="0" fontId="1" fillId="0" borderId="1" xfId="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>` +
+	`<xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="1" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>` +
+	`<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>` +
+	`<xf numFmtId="166" fontId="0" fillId="0" borderId="1" xfId="1" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>` +
+	`<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>` +
+	`<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>` +
+	`<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="right" vertical="center" wrapText="1"/></xf>` +
+	`<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>` +
+	`</cellXfs>` +
 	`</styleSheet>`

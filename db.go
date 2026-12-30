@@ -861,58 +861,6 @@ func listEmployeeWorkMonths(db *sql.DB, employeeID int64) ([]string, error) {
 	return months, rows.Err()
 }
 
-func getLastWorkEntry(db *sql.DB, employeeID int64) (*WorkEntry, error) {
-	var w WorkEntry
-	err := db.QueryRow(`
-		SELECT w.id, w.employee_id, e.login, e.last_name, e.first_name, e.middle_name, g.name,
-		       w.project_id, p.name, p.code,
-		       w.work_date, w.start_time, w.duration_minutes, w.comment
-		FROM work_entries w
-		JOIN employees e ON e.id = w.employee_id
-		JOIN groups g ON g.id = e.group_id
-		JOIN projects  p ON p.id = w.project_id
-		WHERE w.employee_id = ?
-		ORDER BY w.work_date DESC, w.start_time DESC, w.id DESC
-		LIMIT 1
-	`, employeeID).Scan(&w.ID, &w.EmployeeID, &w.EmployeeLogin,
-		&w.EmployeeLastName, &w.EmployeeFirstName, &w.EmployeeMiddleName, &w.GroupName,
-		&w.ProjectID, &w.ProjectName, &w.ProjectCode,
-		&w.WorkDate, &w.StartTime, &w.DurationMinutes, &w.Comment)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &w, nil
-}
-
-func getLastOtherWorkEntry(db *sql.DB, employeeID, excludeID int64) (*WorkEntry, error) {
-	var w WorkEntry
-	err := db.QueryRow(`
-		SELECT w.id, w.employee_id, e.login, e.last_name, e.first_name, e.middle_name, g.name,
-		       w.project_id, p.name, p.code,
-		       w.work_date, w.start_time, w.duration_minutes, w.comment
-		FROM work_entries w
-		JOIN employees e ON e.id = w.employee_id
-		JOIN groups g ON g.id = e.group_id
-		JOIN projects  p ON p.id = w.project_id
-		WHERE w.employee_id = ? AND w.id <> ?
-		ORDER BY w.work_date DESC, w.start_time DESC, w.id DESC
-		LIMIT 1
-	`, employeeID, excludeID).Scan(&w.ID, &w.EmployeeID, &w.EmployeeLogin,
-		&w.EmployeeLastName, &w.EmployeeFirstName, &w.EmployeeMiddleName, &w.GroupName,
-		&w.ProjectID, &w.ProjectName, &w.ProjectCode,
-		&w.WorkDate, &w.StartTime, &w.DurationMinutes, &w.Comment)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &w, nil
-}
-
 func getWorkEntry(db *sql.DB, id int64) (*WorkEntry, error) {
 	var w WorkEntry
 	err := db.QueryRow(`

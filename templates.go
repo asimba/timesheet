@@ -1,4 +1,5 @@
 package main
+
 import (
 	"embed"
 	"html/template"
@@ -6,6 +7,7 @@ import (
 	"strconv"
 	"time"
 )
+
 //go:embed web/login.html web/config.html web/timesheets.html
 var templatesFS embed.FS
 var baseTemplateFuncs = template.FuncMap{
@@ -63,6 +65,7 @@ var baseTemplateFuncs = template.FuncMap{
 	},
 	"configQuery": configQuery,
 }
+
 type configQueryParams struct {
 	GroupsDir        string
 	GroupsPage       int
@@ -76,6 +79,7 @@ type configQueryParams struct {
 	EmployeesGroupID int64
 	EmployeesSearch  string
 }
+
 func configQueryFromData(d *ConfigPageData) configQueryParams {
 	return configQueryParams{
 		GroupsDir:        d.GroupsDir,
@@ -161,11 +165,13 @@ func toInt64(v any) int64 {
 	}
 	return 0
 }
+
 type Templates struct {
 	Login      *template.Template
 	Config     *template.Template
 	Timesheets *template.Template
 }
+
 func buildTemplates(a *App) (*Templates, error) {
 	funcs := template.FuncMap{
 		"isEditableWorkDate": a.isEditableWorkDate,
@@ -188,91 +194,92 @@ func buildTemplates(a *App) (*Templates, error) {
 	}
 	return &Templates{Login: login, Config: config, Timesheets: timesheets}, nil
 }
+
 type LoginData struct {
 	Error               string
 	WorkEntriesEditDays int
 	CSRFToken           string
 }
 type ConfigPageData struct {
-	Username  string
-	Groups    []Group
-	AllGroups []Group
-	Projects  []Project
-	Employees []Employee
-	GroupsDir     string
-	ProjectsSort  string
-	ProjectsDir   string
-	EmployeesSort string
-	EmployeesDir  string
-	GroupsPage       int
-	GroupsTotalPages int
-	GroupsTotal      int
-	ProjectsPage       int
-	ProjectsTotalPages int
-	ProjectsTotal      int
-	ProjectsSearch     string
+	Username            string
+	Groups              []Group
+	AllGroups           []Group
+	Projects            []Project
+	Employees           []Employee
+	GroupsDir           string
+	ProjectsSort        string
+	ProjectsDir         string
+	EmployeesSort       string
+	EmployeesDir        string
+	GroupsPage          int
+	GroupsTotalPages    int
+	GroupsTotal         int
+	ProjectsPage        int
+	ProjectsTotalPages  int
+	ProjectsTotal       int
+	ProjectsSearch      string
 	EmployeesPage       int
 	EmployeesTotalPages int
 	EmployeesTotal      int
 	EmployeesGroupID    int64
 	EmployeesSearch     string
-	ActiveSessions map[int64]int
-	PageError string
-	GroupError    string
-	EmployeeError string
-	ProjectError  string
-	EditEmployee *Employee
-	EditError    string
-	AddLogin      string
-	AddLastName   string
-	AddFirstName  string
-	AddMiddleName string
-	AddGroupID    int64
-	EditGroup      *Group
-	EditGroupError string
-	AddProjectName    string
-	AddProjectCode    string
-	AddProjectKeyword string
-	EditProject      *Project
-	EditProjectError string
-	CSRFToken string
+	ActiveSessions      map[int64]int
+	PageError           string
+	GroupError          string
+	EmployeeError       string
+	ProjectError        string
+	EditEmployee        *Employee
+	EditError           string
+	AddLogin            string
+	AddLastName         string
+	AddFirstName        string
+	AddMiddleName       string
+	AddGroupID          int64
+	EditGroup           *Group
+	EditGroupError      string
+	AddProjectName      string
+	AddProjectCode      string
+	AddProjectKeyword   string
+	EditProject         *Project
+	EditProjectError    string
+	CSRFToken           string
 }
 type TimesheetsData struct {
-	Username   string
-	Role       Role
-	EmployeeID int64
-	FullName   string
-	GroupName  string
-	ViewedEmployeeID int64
-	ViewedLogin      string
-	Projects        []Project
-	ProjectKeywords map[int64]string
-	WorkEntries     []WorkEntry
-	WorkError       string
-	WorksMonth      string
-	WorksMonthLabel string
-	WorksPrevMonth  string
-	WorksNextMonth  string
-	WorksFirstMonth string
-	WorksLastMonth  string
-	WorksCanPrev    bool
-	WorksCanNext    bool
-	WorksCanFirst   bool
-	WorksCanLast    bool
-	WorksMonths []worksMonthOption
-	AddWorkDate      string
-	AddWorkStart     string
-	AddWorkEnd       string
-	AddWorkDurationH string
-	AddWorkDurationM string
-	AddWorkProjectID int64
-	AddWorkComment   string
-	AddWorkMode      string
+	Username          string
+	Role              Role
+	EmployeeID        int64
+	FullName          string
+	GroupName         string
+	ViewedEmployeeID  int64
+	ViewedLogin       string
+	Projects          []Project
+	ProjectKeywords   map[int64]string
+	WorkEntries       []WorkEntry
+	WorkError         string
+	WorksMonth        string
+	WorksMonthLabel   string
+	WorksPrevMonth    string
+	WorksNextMonth    string
+	WorksFirstMonth   string
+	WorksLastMonth    string
+	WorksCanPrev      bool
+	WorksCanNext      bool
+	WorksCanFirst     bool
+	WorksCanLast      bool
+	WorksMonths       []worksMonthOption
+	AddWorkDate       string
+	AddWorkStart      string
+	AddWorkEnd        string
+	AddWorkDurationH  string
+	AddWorkDurationM  string
+	AddWorkProjectID  int64
+	AddWorkComment    string
+	AddWorkMode       string
 	EditWork          *WorkEntry
 	EditWorkError     string
 	EditWorkEnd       string
 	EditWorkDurationH string
 	EditWorkDurationM string
 	EditWorkMode      string
-	CSRFToken string
+	CSRFToken         string
 }

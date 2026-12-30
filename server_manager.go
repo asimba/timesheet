@@ -12,15 +12,15 @@ import (
 )
 
 type managedServer struct {
-	addr       string
-	handler    http.Handler
-	alive      atomic.Bool
-	stop       chan struct{}
-	stopOnce   sync.Once
-	done       chan struct{}
-	firstDone  chan struct{}
-	firstOnce  sync.Once
-	srv        atomic.Pointer[http.Server]
+	addr      string
+	handler   http.Handler
+	alive     atomic.Bool
+	stop      chan struct{}
+	stopOnce  sync.Once
+	done      chan struct{}
+	firstDone chan struct{}
+	firstOnce sync.Once
+	srv       atomic.Pointer[http.Server]
 }
 
 func newManagedServer(addr string, handler http.Handler) *managedServer {

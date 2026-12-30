@@ -227,18 +227,23 @@ func main() {
 	if err != nil {
 		log.Fatalf("%v", err)
 	}
+	fatalAfterLock := func(format string, args ...any) {
+		log.Printf(format, args...)
+		lock.Release()
+		os.Exit(1)
+	}
 	defer lock.Release()
 	if cfg.LogFile != "" {
 		f, err := os.OpenFile(cfg.LogFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 		if err != nil {
-			log.Fatalf("не удалось открыть файл лога %q: %v", cfg.LogFile, err)
+			fatalAfterLock("не удалось открыть файл лога %q: %v", cfg.LogFile, err)
 		}
 		defer f.Close()
 		log.SetOutput(f)
 	}
 	db, err := initDB(cfg.DBPath)
 	if err != nil {
-		log.Fatalf("не удалось открыть БД %q: %v", cfg.DBPath, err)
+		fatalAfterLock("не удалось открыть БД %q: %v", cfg.DBPath, err)
 	}
 	defer db.Close()
 	checkOrphanedReferences(db)
@@ -249,7 +254,7 @@ func main() {
 	app := &App{cfg: cfg, db: db, sessions: newSessionStore()}
 	tmpl, err := buildTemplates(app)
 	if err != nil {
-		log.Fatalf("не удалось разобрать шаблоны: %v", err)
+		fatalAfterLock("не удалось разобрать шаблоны: %v", err)
 	}
 	app.tmpl = tmpl
 	app.login = newLoginRateLimiter()
@@ -262,7 +267,7 @@ func main() {
 	app.login.startCleanup(ctx.Done())
 	staticRoot, err := fs.Sub(webFS, "web/static")
 	if err != nil {
-		log.Fatalf("не удалось получить поддерево web/static из embed.FS: %v", err)
+		fatalAfterLock("не удалось получить поддерево web/static из embed.FS: %v", err)
 	}
 	staticFS := http.FileServer(http.FS(staticRoot))
 	staticHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -332,7 +337,7 @@ func main() {
 	}
 	firstAttemptWG.Wait()
 	if aliveCount.Load() == 0 {
-		log.Fatalf("не удалось запустить ни один HTTP-сервер (все адреса из listen_addrs недоступны)")
+		fatalAfterLock("не удалось запустить ни один HTTP-сервер (все адреса из listen_addrs недоступны)")
 	}
 	log.Printf("Запущено HTTP-серверов: %d из %d", aliveCount.Load(), len(cfg.ListenAddrs))
 	log.Printf("База данных: %s", cfg.DBPath)
