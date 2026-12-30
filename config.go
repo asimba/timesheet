@@ -87,6 +87,11 @@ func parseTrustedProxies(items []string) ([]*net.IPNet, error) {
 }
 
 func normalizeListenAddrs(cfg *Config) ([]string, error) {
+	defaultPort := cfg.ListenPort
+	if defaultPort == 0 {
+		defaultPort = 8080
+	}
+	defaultPortStr := fmt.Sprintf("%d", defaultPort)
 	var addrs []string
 	seen := make(map[string]bool)
 	add := func(addr string) {
@@ -102,22 +107,26 @@ func normalizeListenAddrs(cfg *Config) ([]string, error) {
 		if raw == "" {
 			continue
 		}
-		if strings.Contains(raw, ":") {
+		if _, _, err := net.SplitHostPort(raw); err == nil {
 			add(raw)
-		} else {
-			add(raw + ":" + "8080")
+			continue
 		}
+		if strings.HasPrefix(raw, "[") && strings.HasSuffix(raw, "]") {
+			add(raw + ":" + defaultPortStr)
+			continue
+		}
+		if strings.Contains(raw, ":") {
+			add("[" + raw + "]:" + defaultPortStr)
+			continue
+		}
+		add(raw + ":" + defaultPortStr)
 	}
 	if len(addrs) == 0 {
 		host := cfg.ListenAddr
 		if host == "" {
 			host = "127.0.0.1"
 		}
-		port := cfg.ListenPort
-		if port == 0 {
-			port = 8080
-		}
-		add(host + ":" + fmt.Sprintf("%d", port))
+		add(host + ":" + defaultPortStr)
 	}
 	for _, a := range addrs {
 		host, portStr, err := net.SplitHostPort(a)
