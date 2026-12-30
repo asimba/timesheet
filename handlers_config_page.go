@@ -360,31 +360,6 @@ func normalizePage(p string) int {
 	return n
 }
 
-func (a *App) renderConfigPage(w http.ResponseWriter, r *http.Request, user, groupErr, employeeErr string) {
-	a.renderConfigPageWith(w, r, user,
-		"asc", 1,
-		"name", "asc", 1, "",
-		"login", "asc", 1,
-		0,
-		"",
-		func(d *ConfigPageData) {
-			d.GroupError = groupErr
-			d.EmployeeError = employeeErr
-		})
-}
-
-func (a *App) renderConfigPageWithPageError(w http.ResponseWriter, r *http.Request, user, pageErr string) {
-	a.renderConfigPageWith(w, r, user,
-		"asc", 1,
-		"name", "asc", 1, "",
-		"login", "asc", 1,
-		0,
-		"",
-		func(d *ConfigPageData) {
-			d.PageError = pageErr
-		})
-}
-
 func (a *App) renderConfigPageWith(
 	w http.ResponseWriter,
 	r *http.Request,
